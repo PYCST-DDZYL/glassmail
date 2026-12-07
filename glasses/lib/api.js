@@ -8,7 +8,7 @@ export function readConfig(wx, params = {}) {
   const server = typeof params.server === 'string' ? params.server.trim().replace(/\/+$/, '') : '';
   const token = typeof params.token === 'string' ? params.token.trim() : '';
   if (/^https?:\/\/[^\s]+$/.test(server) && /^gm_[A-Za-z0-9_-]{20,}$/.test(token)) {
-    config = { server, token };
+    config = { server, token, asr: params.asr === 'server' ? 'server' : 'auto' };
     wx.setStorageSync(CONFIG_KEY, config);
   }
   return config && config.server && config.token ? config : null;

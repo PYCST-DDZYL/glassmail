@@ -7,6 +7,8 @@
 .big {display:block;font-size:22px;line-height:32px;white-space:pre-wrap;word-break:break-all;}
 .meter {width:480px;height:8px;margin-top:16px;border:1px solid #ffffff;box-sizing:border-box;}
 .meter-fill {height:6px;background-color:#ffffff;}
+.heard {display:block;margin-top:12px;font-size:16px;line-height:24px;word-break:break-all;}
+.small {display:block;margin-top:12px;font-size:13px;line-height:18px;}
 .draft {height:280px;width:480px;}
 .field {display:block;font-size:16px;line-height:24px;word-break:break-all;}
 .mail-body {display:block;margin-top:8px;font-size:18px;line-height:27px;white-space:pre-wrap;word-break:break-all;}

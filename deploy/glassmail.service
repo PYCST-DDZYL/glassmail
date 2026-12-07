@@ -1,0 +1,27 @@
+# systemd unit for a Linux server. Install:
+#   sudo useradd --system --home /opt/glassmail glassmail
+#   sudo git clone https://github.com/PYCST-DDZYL/glassmail /opt/glassmail
+#   sudo chown -R glassmail /opt/glassmail && sudo -u glassmail mkdir -p /opt/glassmail/server/data
+#   cd /opt/glassmail/server && sudo -u glassmail python3 -m glassmail_server setup
+#   sudo -u glassmail python3 -m glassmail_server devices add my-glasses --token-file ../tokens/my.token
+#   sudo cp /opt/glassmail/deploy/glassmail.service /etc/systemd/system/
+#   sudo systemctl enable --now glassmail
+# The server only listens on 127.0.0.1; Caddy (see Caddyfile) adds HTTPS in front.
+[Unit]
+Description=GlassMail server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=glassmail
+WorkingDirectory=/opt/glassmail/server
+ExecStart=/usr/bin/python3 -m glassmail_server serve --host 127.0.0.1 --port 8787
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/glassmail/server/data
+
+[Install]
+WantedBy=multi-user.target

@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {readConfig, createApi, CONFIG_KEY} from '../lib/api.js';
 import {actionsFor, statusFor, canRecord, moveFocus, sentMessage} from '../lib/flow.js';
+import {createNativeAsr, readResults} from '../lib/native-asr.js';
 
 const TOKEN = 'gm_' + 'a'.repeat(43);
 function storage(initial = {}) {
@@ -15,9 +16,12 @@ function response(status, data) { return {ok: status >= 200 && status < 300, sta
 test('launch params are saved once and reused; malformed ones are ignored', () => {
   const wx = storage();
   assert.equal(readConfig(wx, {}), null);
-  assert.deepEqual(readConfig(wx, {server: 'http://127.0.0.1:8787/', token: TOKEN}), {server: 'http://127.0.0.1:8787', token: TOKEN});
-  assert.deepEqual(readConfig(wx, {}), {server: 'http://127.0.0.1:8787', token: TOKEN});
+  const saved = {server: 'http://127.0.0.1:8787', token: TOKEN, asr: 'auto'};
+  assert.deepEqual(readConfig(wx, {server: 'http://127.0.0.1:8787/', token: TOKEN}), saved);
+  assert.deepEqual(readConfig(wx, {}), saved);
+  assert.equal(readConfig(wx, {server: 'http://127.0.0.1:8787', token: TOKEN, asr: 'server'}).asr, 'server');
   readConfig(wx, {server: 'javascript:alert(1)', token: 'x'});
+  assert.equal(wx.map.get(CONFIG_KEY).asr, 'server');
   assert.equal(wx.map.get(CONFIG_KEY).server, 'http://127.0.0.1:8787');
 });
 
@@ -52,14 +56,15 @@ test('flow: actions, recording permission and focus wrap', () => {
 });
 
 // ---- page harness: run pages/index/index.js with fake wx, voice and fetch ----
-function page({fetchImpl}) {
+function page({fetchImpl, Recognizer = null, config = {}}) {
   let source = readFileSync(new URL('../pages/index/index.js', import.meta.url), 'utf8');
   source = source.replace(/^import .*;\r?\n/gm, '').replace('export default {', 'globalThis.definition={');
   const timers = new Map(); let next = 0;
   const voice = {start() { voice.started = true; }, stop() { voice.stopped = true; }, abort() { voice.aborted = true; }};
   const sandbox = {
-    wx: storage({[CONFIG_KEY]: {server: 'http://s', token: TOKEN}}), fetch: fetchImpl, console: {log() {}},
-    createVoiceInput: () => voice, readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage,
+    wx: storage({[CONFIG_KEY]: {server: 'http://s', token: TOKEN, ...config}}), fetch: fetchImpl, console: {log() {}},
+    createVoiceInput: () => voice,
+    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage,
     setTimeout(fn) { const id = ++next; timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); }, Date,
   };
   vm.runInNewContext(source, sandbox);
@@ -133,4 +138,84 @@ test('swipe moves the highlighted button; server error is shown', async () => {
   p.go('draft');
   key(p, 'onKeyUp', 'ArrowDown');
   assert.equal(p.data.actions[p.data.focus].id, 'redo');
+});
+
+// ---- built-in (glasses) speech recognition ---------------------------------
+function fakeRecognizer({failStart = false} = {}) {
+  class Rec {
+    constructor() { Rec.last = this; Rec.count = (Rec.count || 0) + 1; }
+    start() { if (failStart) throw new Error('denied'); this.started = true; }
+    stop() { this.stopped = true; }
+    abort() { this.aborted = true; this.onend?.(); }
+  }
+  return Rec;
+}
+const result = (text, isFinal) => ({resultIndex: 0, results: [Object.assign([{transcript: text}], {isFinal})]});
+
+test('readResults handles standard and flat events', () => {
+  assert.deepEqual(readResults(result('你好', true)), {final: '你好', interim: ''});
+  assert.deepEqual(readResults({transcript: '在', isFinal: false}), {final: '', interim: '在'});
+  assert.deepEqual(readResults(null), {final: '', interim: ''});
+});
+
+test('glasses recognizer: hold, speak, release -> text goes to the server, no audio', async () => {
+  const bodies = []; const log = [];
+  const base = server(log);
+  const Rec = fakeRecognizer();
+  const p = page({Recognizer: Rec, fetchImpl: async (url, opts) => { if (opts.body) bodies.push(JSON.parse(opts.body)); return base(url, opts); }});
+  p.onLoad({}); await flush();
+  assert.equal(p.data.engine, '眼镜识别');
+  key(p, 'onKeyDown', 'Enter'); p.fire();
+  assert.equal(Rec.last.lang, 'zh-CN'); assert.equal(Rec.last.continuous, true); assert.equal(p.voice.started, undefined);
+  Rec.last.onstart();
+  Rec.last.onresult(result('给张三发邮件', false));
+  assert.equal(p.data.heard, '给张三发邮件');
+  key(p, 'onKeyUp', 'Enter');
+  assert.equal(Rec.last.stopped, true);
+  Rec.last.onresult(result('给张三发邮件，说明天开会', true)); Rec.last.onend(); await flush();
+  assert.equal(p.data.phase, 'draft');
+  assert.deepEqual(bodies[0], {text: '给张三发邮件，说明天开会'});
+});
+
+test('glasses recognizer unavailable at start -> falls back to recording for the server', async () => {
+  const Rec = fakeRecognizer({failStart: true});
+  const p = page({Recognizer: Rec, fetchImpl: server([])});
+  p.onLoad({}); await flush();
+  key(p, 'onKeyDown', 'Enter'); p.fire();
+  assert.equal(p.voice.started, true);
+  assert.equal(p.data.engine, '服务器识别');
+  assert.equal(p.data.phase, 'recording');
+});
+
+test('glasses recognizer heard nothing -> says so instead of drafting', async () => {
+  const log = []; const Rec = fakeRecognizer();
+  const p = page({Recognizer: Rec, fetchImpl: server(log)});
+  p.onLoad({}); await flush();
+  key(p, 'onKeyDown', 'Enter'); p.fire(); Rec.last.onstart();
+  key(p, 'onKeyUp', 'Enter'); Rec.last.onend(); await flush();
+  assert.equal(p.data.phase, 'error'); assert.match(p.data.message, /没听清/);
+  assert.ok(!log.includes('/api/draft'));
+});
+
+test('recognizer error mid-sentence is shown; asr=server config skips the recognizer', async () => {
+  const Rec = fakeRecognizer();
+  const p = page({Recognizer: Rec, fetchImpl: server([])});
+  p.onLoad({}); await flush();
+  key(p, 'onKeyDown', 'Enter'); p.fire(); Rec.last.onstart();
+  Rec.last.onerror({error: 'network'}); Rec.last.onend();
+  assert.equal(p.data.phase, 'error'); assert.equal(p.data.message, '语音识别需要网络');
+  const p2 = page({Recognizer: fakeRecognizer(), fetchImpl: server([]), config: {asr: 'server'}});
+  p2.onLoad({}); await flush();
+  assert.equal(p2.data.engine, '服务器识别');
+});
+
+test('glasses recognizer that never starts falls back to server recording', async () => {
+  const Rec = fakeRecognizer();
+  const g = {SpeechRecognition: Rec};
+  const asr = createNativeAsr({g, startMs: 5});
+  const seen = [];
+  asr.onerror = (e) => seen.push(e); asr.onend = () => seen.push('end');
+  asr.start();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(seen[0].early, true); assert.equal(seen.at(-1), 'end'); assert.equal(Rec.last.aborted, true);
 });

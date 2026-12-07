@@ -1,4 +1,4 @@
-"""python -m glassmail_server serve | devices add NAME | devices list | devices revoke ID | contacts"""
+"""python -m glassmail_server setup | check | serve | devices add NAME | devices list | devices revoke ID | contacts"""
 import argparse
 import sys
 from pathlib import Path
@@ -19,10 +19,26 @@ def main():
     d.add_argument('arg', nargs='?')
     d.add_argument('--token-file', type=Path, help='write the new token here instead of printing it')
     sub.add_parser('contacts')
+    sub.add_parser('setup', help='answer a few questions to write server/.env')
+    c = sub.add_parser('check', help='try the AI, mail and Telegram settings once (sends no e-mail)')
+    c.add_argument('--wav', type=Path, help='16 kHz mono wav to test server speech recognition with')
+    c.add_argument('--say', help='sentence to draft instead of the default test sentence')
+    c.add_argument('--telegram-test', action='store_true', help='also send a Telegram test message')
     args = p.parse_args()
+
+    if args.cmd == 'setup':
+        from .wizard import Wizard
+        try:
+            Wizard().run()
+        except (KeyboardInterrupt, EOFError):
+            sys.exit('\n已取消，没有保存。')
+        return
 
     settings = load_settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    if args.cmd == 'check':
+        from .check import run_checks
+        sys.exit(0 if run_checks(settings, args.wav, args.say, args.telegram_test) else 1)
     if args.cmd == 'serve':
         serve(App(settings), args.host, args.port)
     elif args.cmd == 'contacts':

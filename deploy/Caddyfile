@@ -1,0 +1,9 @@
+# HTTPS in front of GlassMail. Point a DNS name at the server, replace the name
+# below, then: sudo cp Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+# Caddy gets and renews the certificate by itself.
+mail.example.com {
+	reverse_proxy 127.0.0.1:8787
+	request_body {
+		max_size 1MB
+	}
+}

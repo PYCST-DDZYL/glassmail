@@ -4,10 +4,11 @@
     <text ink:if="{{mode}}" class="mode">{{mode}}</text>
   </view>
   <view class="body">
-    <view ink:if="{{phase === 'idle'}}" class="center"><text class="big">{{hint}}</text></view>
+    <view ink:if="{{phase === 'idle'}}" class="center"><text class="big">{{hint}}</text><text class="small">{{engine}}</text></view>
     <view ink:if="{{phase === 'recording'}}" class="center">
       <text class="big">正在听……松开结束</text>
       <view class="meter"><view class="meter-fill" style="width:{{level}}%;"></view></view>
+      <text ink:if="{{heard}}" class="heard">{{heard}}</text>
     </view>
     <view ink:if="{{phase === 'working'}}" class="center"><text class="big">正在起草邮件……</text></view>
     <view ink:if="{{phase === 'sending'}}" class="center"><text class="big">正在发送……</text></view>

@@ -46,6 +46,8 @@ def main():
     group.add_argument('--local', action='store_true')
     group.add_argument('--server')
     ap.add_argument('--demo-text', help='open with this sentence already drafted (for trying without a microphone)')
+    ap.add_argument('--server-asr', action='store_true',
+                    help="don't use the glasses' own speech recognition; send audio to the server instead")
     ap.add_argument('--dry-run', action='store_true', help='only show what would happen')
     args = ap.parse_args()
 
@@ -63,7 +65,8 @@ def main():
     if (APP / '.aix/agent-id').read_text().strip() != agent_id.removeprefix('develop.rokid.agent.'):
         sys.exit('app.json 和 .aix/agent-id 的应用 ID 不一致，停止')
 
-    print(f'眼镜：{args.serial}\n应用：{app["agentName"]}（{agent_id}）\n服务器：{server}')
+    print(f'眼镜：{args.serial}\n应用：{app["agentName"]}（{agent_id}）\n服务器：{server}\n'
+          f'语音识别：{"服务器" if args.server_asr else "眼镜自带（不行时自动改用服务器）"}')
     if args.dry_run:
         print('将执行：aix install → ' + ('adb reverse → ' if args.local else '') + 'aix launch-page（带服务器和 token 参数）')
         return
@@ -79,7 +82,7 @@ def main():
             sys.exit('警告：安装后 Muse 不见了，请检查')
     if args.local:
         run(['adb', '-s', args.serial, 'reverse', f'tcp:{PORT}', f'tcp:{PORT}'])
-    params = {'server': server, 'token': token, **({'demoText': args.demo_text} if args.demo_text else {})}
+    params = {'server': server, 'token': token, 'asr': 'server' if args.server_asr else 'auto', **({'demoText': args.demo_text} if args.demo_text else {})}
     fd, path = tempfile.mkstemp(prefix='glassmail-', suffix='.json')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as f:

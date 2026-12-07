@@ -148,11 +148,166 @@ class DraftNormalizeTest(unittest.TestCase):
 
     def test_ai_problem_is_shown(self):
         with self.assertRaisesRegex(ai.AIError, '没说'):
-            ai.normalize({'problem': '没说要发什么'}, ['张三'])
+            ai.normalize({'contact': '张三', 'problem': '没说要发什么', 'body': '编出来的正文'}, ['张三'])
+        with self.assertRaisesRegex(ai.AIError, '通讯录里没找到'):
+            ai.normalize({'problem': '未指定收件人'}, ['张三'])
 
     def test_wav_header(self):
         wav = ai.wav_from_pcm16(b'\0\0' * 100)
         self.assertEqual((wav[:4], wav[8:12], len(wav)), (b'RIFF', b'WAVE', 244))
+
+
+class _Stub:
+    """Local OpenAI-compatible stub; records requests and replays canned replies."""
+    def __init__(self, replies):
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        self.requests, self.replies = [], list(replies)
+        stub = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length']))
+                stub.requests.append((self.path, dict(self.headers), body))
+                status, payload = stub.replies.pop(0)
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        self.httpd = ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.url = f'http://127.0.0.1:{self.httpd.server_port}/v1'
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+def chat_reply(content):
+    return 200, {'choices': [{'message': {'content': content}}]}
+
+
+class AIClientTest(unittest.TestCase):
+    CONTACTS = {'张三': 'zhangsan@example.com', '李四': 'lisi@example.com'}
+
+    def run_stub(self, replies, **kw):
+        stub = _Stub(replies)
+        self.addCleanup(stub.close)
+        tmp = tempfile.mkdtemp()
+        return stub, settings(tmp, ai_base_url=stub.url, ai_chat_model='m', asr_base_url=stub.url, **kw)
+
+    def test_local_model_needs_no_key_and_messy_reply_is_parsed(self):
+        reply = '<think>想一想</think>好的：\n```json\n{"contact": "张三 <zhangsan@example.com>", "subject": "改时间", "body": "明天三点", "problem": "null"}\n```'
+        stub, s = self.run_stub([chat_reply(reply)])
+        self.assertFalse(s.demo_drafter)
+        result = ai.draft(s, '给张三发邮件', self.CONTACTS)
+        self.assertEqual(result, {'contact': '张三', 'subject': '改时间', 'body': '明天三点'})
+        path, headers, body = stub.requests[0]
+        self.assertEqual(path, '/v1/chat/completions')
+        self.assertNotIn('Authorization', headers)
+        self.assertEqual(json.loads(body)['response_format'], {'type': 'json_object'})
+
+    def test_json_mode_rejected_is_retried_without_it(self):
+        stub, s = self.run_stub([(400, {'error': 'no json mode'}),
+                                 chat_reply('{"contact": "lisi@example.com", "subject": "", "body": "你好"}')],
+                                ai_chat_extra={'reasoning_effort': 'none'})
+        result = ai.draft(s, '给李四发邮件说你好', self.CONTACTS)
+        self.assertEqual((result['contact'], result['subject']), ('李四', '你好'))
+        second = json.loads(stub.requests[1][2])
+        self.assertNotIn('response_format', second)
+        self.assertEqual(second['reasoning_effort'], 'none')
+
+    def test_remote_service_without_key_falls_back_to_demo(self):
+        s = settings(tempfile.mkdtemp(), ai_base_url='https://api.example.com/v1', ai_chat_model='m')
+        self.assertTrue(s.demo_drafter)
+        self.assertFalse(s.asr_ready)
+
+    def test_bad_key_message(self):
+        stub, s = self.run_stub([(401, {})], ai_api_key='k')
+        with self.assertRaisesRegex(ai.AIError, 'Key'):
+            ai.draft(s, '给张三发邮件说你好', self.CONTACTS)
+        self.assertEqual(stub.requests[0][1]['Authorization'], 'Bearer k')
+
+    def test_openai_style_transcription(self):
+        stub, s = self.run_stub([(200, {'text': ' 给张三发邮件 '})], asr_model='whisper-small', asr_language='zh')
+        self.assertEqual(ai.transcribe(s, b'\0\0' * 8000, ['张三']), '给张三发邮件')
+        path, headers, body = stub.requests[0]
+        self.assertEqual(path, '/v1/audio/transcriptions')
+        self.assertIn('multipart/form-data', headers['Content-Type'])
+        self.assertIn('通讯录：张三'.encode(), body)
+        self.assertIn(b'name="language"\r\n\r\nzh', body)
+        self.assertIn(b'RIFF', body)
+
+    def test_qwen_style_transcription(self):
+        stub, s = self.run_stub([chat_reply([{'text': '给李四发邮件'}])], asr_model='qwen3-asr-flash')
+        self.assertEqual(ai.asr_style(s), 'chat')
+        self.assertEqual(ai.transcribe(s, b'\0\0' * 8000, ['李四']), '给李四发邮件')
+        sent = json.loads(stub.requests[0][2])
+        audio = sent['messages'][1]['content'][0]
+        self.assertEqual(audio['type'], 'input_audio')
+        self.assertTrue(audio['input_audio']['data'].startswith('data:audio/wav;base64,UklGR'))
+
+    def test_transcription_not_configured(self):
+        with self.assertRaisesRegex(ai.AIError, '眼镜自带'):
+            ai.transcribe(settings(tempfile.mkdtemp()), b'\0\0' * 8000, [])
+
+    def test_extract_json_and_contact_matching(self):
+        self.assertEqual(ai.extract_json('前言 {不是json} 然后 {"a": 1}'), {'a': 1})
+        with self.assertRaises(ai.AIError):
+            ai.extract_json('no json here')
+        names = ['张三', '张三丰']
+        self.assertEqual(ai.match_contact('张三丰', names), '张三丰')
+        self.assertIsNone(ai.match_contact('给张三和张三丰', names))
+        self.assertIsNone(ai.match_contact('王五', names))
+        self.assertIsNone(ai.match_contact('null', names))
+
+
+class WizardTest(unittest.TestCase):
+    def test_wizard_writes_env_keeps_comments_and_never_prints_secrets(self):
+        from glassmail_server import wizard
+        tmp = Path(tempfile.mkdtemp())
+        template = tmp / 'tpl'
+        template.write_text('# comment\nAI_BASE_URL=https://api.openai.com/v1\nSMTP_PASSWORD=\nGLASSMAIL_DRY_RUN=1\n', encoding='utf-8')
+        answers = iter(['1', '', '',            # Ollama, default address, default model
+                        '',                     # no server ASR
+                        '1', '', '', 'me@gmail.com', '', '我',  # Gmail
+                        'n',                    # no Telegram
+                        '张三', 'z@example.com', '王五', 'not-an-email', '',  # contacts
+                        ''])                    # stay in dry-run
+        said = []
+        w = wizard.Wizard(ask=lambda q: next(answers), ask_secret=lambda q: 'super-secret-pass',
+                          say=said.append, env_file=tmp / '.env', server_dir=tmp)
+        w.ollama_models = lambda: ['qwen3.5:4b']
+        orig = wizard.TEMPLATE
+        wizard.TEMPLATE = template
+        try:
+            w.run()
+            env = wizard.read_env(tmp / '.env')
+        finally:
+            wizard.TEMPLATE = orig
+        self.assertTrue((tmp / '.env').read_text(encoding='utf-8').startswith('# comment\n'))
+        self.assertEqual(env['AI_BASE_URL'], 'http://127.0.0.1:11434/v1')
+        self.assertEqual(env['AI_CHAT_MODEL'], 'qwen3.5:4b')
+        self.assertEqual(json.loads(env['AI_CHAT_EXTRA']), {'reasoning_effort': 'none'})
+        self.assertEqual((env['SMTP_HOST'], env['SMTP_PORT'], env['MAIL_FROM']), ('smtp.gmail.com', '465', 'me@gmail.com'))
+        self.assertEqual(env['SMTP_PASSWORD'], 'super-secret-pass')
+        self.assertEqual(env['GLASSMAIL_DRY_RUN'], '1')
+        self.assertNotIn('super-secret-pass', '\n'.join(map(str, said)))
+        contacts = json.loads((tmp / 'contacts.json').read_text(encoding='utf-8'))
+        self.assertEqual(contacts, {'张三': 'z@example.com'})
+
+    def test_enter_keeps_an_existing_secret(self):
+        from glassmail_server import wizard
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / '.env').write_text('SMTP_PASSWORD=old\n', encoding='utf-8')
+        w = wizard.Wizard(ask=lambda q: '', ask_secret=lambda q: '', say=lambda *_: None, env_file=tmp / '.env', server_dir=tmp)
+        w.secret('SMTP_PASSWORD', 'pw')
+        wizard.write_env(tmp / '.env', w.new)
+        self.assertEqual(wizard.read_env(tmp / '.env')['SMTP_PASSWORD'], 'old')
 
 
 if __name__ == '__main__':

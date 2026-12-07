@@ -71,7 +71,7 @@ class App:
         if method == 'GET' and path == '/api/health':
             s = self.settings
             return 200, {'ok': True, 'device': device['name'], 'dry_run': s.dry_run,
-                         'demo_drafter': s.demo_drafter, 'telegram': s.telegram_ready}
+                         'demo_drafter': s.demo_drafter, 'server_asr': s.asr_ready, 'telegram': s.telegram_ready}
         if method != 'POST':
             raise ApiError(405, 'method', '方法不对')
         try:
@@ -183,6 +183,7 @@ def serve(app, host, port):
     s = app.settings
     app.log(f'GlassMail listening on http://{host}:{port}  '
             f'({"演示发送：只写入 data/outbox" if s.dry_run else "真实发送"}；'
-            f'{"演示起草：未配置 AI_API_KEY" if s.demo_drafter else "AI 起草"}；'
+            f'{"演示起草：未配置 AI 模型" if s.demo_drafter else "AI 起草：" + s.ai_chat_model}；'
+            f'服务器语音识别{"：" + s.asr_model if s.asr_ready else "未配置（用眼镜自带）"}；'
             f'Telegram {"已配置" if s.telegram_ready else "未配置"})')
     httpd.serve_forever()

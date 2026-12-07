@@ -1,5 +1,6 @@
 import wx from 'wx';
 import {createVoiceInput} from '../../lib/voice-input.js';
+import {createNativeAsr} from '../../lib/native-asr.js';
 import {readConfig, createApi} from '../../lib/api.js';
 import {actionsFor, statusFor, canRecord, moveFocus, sentMessage} from '../../lib/flow.js';
 
@@ -10,7 +11,7 @@ function clear(id) { if (id !== undefined && id !== null) clearTimeout(id); }
 export default {
   data: {
     phase: 'idle', status: '就绪', mode: '', hint: '长按触摸板说：给张三发邮件，说……',
-    actions: [], focus: 0, level: 0, scrollTop: 0,
+    actions: [], focus: 0, level: 0, scrollTop: 0, heard: '', engine: '',
     contact: '', toEmail: '', subject: '', body: '', transcript: '', message: '',
   },
 
@@ -19,8 +20,12 @@ export default {
     this._gen = 0;
     this._config = readConfig(wx, params);
     this._api = createApi({fetch, config: this._config});
-    this._voice = createVoiceInput({wx});
-    this.setupVoice();
+    this._recorder = createVoiceInput({wx});
+    // Prefer the glasses' own speech recognition (no key, no audio upload); the
+    // recorder + server transcription is the fallback.
+    this._native = this._config && this._config.asr === 'server' ? null : createNativeAsr({lang: 'zh-CN'});
+    this.setupInputs();
+    this.useInput(this._native ? 'native' : 'server');
     this.go('idle');
     trace('loaded', {configured: !!this._config});
     this.checkServer();
@@ -34,6 +39,7 @@ export default {
     this._gen++;
     clear(this._pressTimer); this._pressTimer = null; this._pressAt = 0;
     this._voice?.abort();
+    this._other()?.abort();
     if (this.data.phase === 'recording' || this.data.phase === 'working') this.go('idle');
   },
 
@@ -58,36 +64,74 @@ export default {
   },
 
   // ---- voice -----------------------------------------------------------
-  setupVoice() {
-    const v = this._voice;
-    v.onlevel = (level) => { if (this._active && this.data.phase === 'recording') this.setData({level: Math.round(level * 100)}); };
-    v.onstart = () => { this._voiceStarted = true; if (this._active) this.go('recording', {level: 0}); trace('voice.start'); };
-    v.onrecorded = (note) => { this._note = note; trace('voice.recorded', {seconds: note.duration}); };
-    v.onerror = (event) => { if (this._active) this.fail('录音失败：' + (event.message || '请再试一次')); };
-    v.onend = () => {
-      if (!this._active) return;
-      const note = this._note; this._note = null;
-      if (note) this.draftVoice(note);
-      else if (this.data.phase === 'recording') this.go('idle');
-    };
+  useInput(engine) {
+    this._engine = engine;
+    this._voice = engine === 'native' ? this._native : this._recorder;
+    this.setData({engine: engine === 'native' ? '眼镜识别' : '服务器识别'});
+  },
+  _other() { return this._voice === this._native ? this._recorder : this._native; },
+  setupInputs() {
+    for (const v of [this._recorder, this._native]) {
+      if (!v) continue;
+      const mine = () => this._voice === v;
+      v.onlevel = (level) => { if (mine() && this._active && this.data.phase === 'recording') this.setData({level: Math.round(level * 100)}); };
+      v.onstart = () => { if (!mine()) return; this._voiceStarted = true; if (this._active) this.go('recording', {level: 0, heard: ''}); trace('voice.start', {engine: this._engine}); };
+      v.oninterim = (text) => { if (mine() && this._active && this.data.phase === 'recording') this.setData({heard: text.slice(-60)}); };
+      v.ontext = (text) => { if (mine()) { this._note = {text}; trace('voice.text', {chars: text.length}); } };
+      v.onrecorded = (note) => { if (mine()) { this._note = note; trace('voice.recorded', {seconds: note.duration}); } };
+      v.onerror = (event) => {
+        if (!mine() || !this._active) return;
+        if (event.early && v === this._native) {
+          // The glasses' recognizer is not usable here: switch to server transcription.
+          trace('voice.fallback', {error: event.error});
+          this._fallback = true;
+          return;
+        }
+        this._failed = v === this._native ? (event.message || '没听清，请再说一次') : '录音失败：' + (event.message || '请再试一次');
+      };
+      v.onend = () => {
+        if (!mine() || !this._active) return;
+        const note = this._note; this._note = null;
+        if (this._fallback) {
+          this._fallback = false;
+          this.useInput('server');
+          if (this.data.phase === 'recording') { this._voiceStarted = false; this._voice.start(); }
+          else this.go('idle');
+          return;
+        }
+        const failed = this._failed; this._failed = null;
+        if (note && note.text) this.draftText(note.text);
+        else if (note && note.pcm_base64) this.draftVoice(note);
+        else if (failed) this.fail(failed);
+        else if (this.data.phase === 'recording') {
+          if (this._voiceStarted && v === this._native && this._stopping) this.fail('没听清，请再说一次');
+          else this.go('idle');
+        }
+      };
+    }
   },
   startRecording() {
     if (!canRecord(this.data.phase)) return;
     this.dropDraft();
     this._gen++;
-    this._note = null;
+    this._note = null; this._failed = null; this._fallback = false; this._stopping = false;
     this._voiceStarted = false;
-    this.go('recording', {level: 0, message: ''});
+    this.go('recording', {level: 0, message: '', heard: ''});
     this._voice.start();
   },
   stopRecording() {
     if (this.data.phase !== 'recording') return;
     // Released before the microphone actually opened: nothing to send.
     if (!this._voiceStarted) { this.abortRecording(); return; }
+    this._stopping = true;
     this.setData({status: '整理中'});
     this._voice.stop();
   },
-  abortRecording() { this._voice.abort(); this._note = null; this._voiceStarted = false; this.go('idle'); },
+  abortRecording() {
+    this._note = null; this._failed = null; this._fallback = false; this._voiceStarted = false;
+    this._voice.abort();
+    this.go('idle');
+  },
 
   // ---- drafting and sending ---------------------------------------------
   async draftVoice(note) { await this.makeDraft(() => this._api.draftFromVoice(note.pcm_base64)); },
