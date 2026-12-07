@@ -1,0 +1,16 @@
+# secrets and personal data — never commit
+.env
+*.env
+!.env.example
+server/contacts.json
+server/data/
+*.token
+tokens/*
+!tokens/README.md
+# build / cache
+__pycache__/
+*.pyc
+*.aix
+!glasses/.aix/
+node_modules/
+.DS_Store

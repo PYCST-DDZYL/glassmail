@@ -1,0 +1,9 @@
+{
+  "name": "glassmail-glasses",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "app.js",
+  "scripts": { "test": "node --test tests/" },
+  "dependencies": {}
+}

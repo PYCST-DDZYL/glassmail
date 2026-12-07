@@ -1,0 +1,24 @@
+<view class="app">
+  <view class="top">
+    <text class="title">GlassMail · {{status}}</text>
+    <text ink:if="{{mode}}" class="mode">{{mode}}</text>
+  </view>
+  <view class="body">
+    <view ink:if="{{phase === 'idle'}}" class="center"><text class="big">{{hint}}</text></view>
+    <view ink:if="{{phase === 'recording'}}" class="center">
+      <text class="big">正在听……松开结束</text>
+      <view class="meter"><view class="meter-fill" style="width:{{level}}%;"></view></view>
+    </view>
+    <view ink:if="{{phase === 'working'}}" class="center"><text class="big">正在起草邮件……</text></view>
+    <view ink:if="{{phase === 'sending'}}" class="center"><text class="big">正在发送……</text></view>
+    <scroll-view ink:if="{{phase === 'draft'}}" class="draft" scroll-y="{{true}}" scroll-top="{{scrollTop}}">
+      <text class="field">收件人：{{contact}} &lt;{{toEmail}}&gt;</text>
+      <text class="field">主题：{{subject}}</text>
+      <text class="mail-body">{{body}}</text>
+    </scroll-view>
+    <view ink:if="{{phase === 'sent' || phase === 'error'}}" class="center"><text class="big">{{message}}</text></view>
+  </view>
+  <view class="bar">
+    <button ink:for="{{actions}}" ink:key="id" class="action {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
+  </view>
+</view>

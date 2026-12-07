@@ -1,0 +1,5 @@
+{
+  "_说明": "名字 → 邮箱。只能给这里列出的人发邮件。复制成 contacts.json 后修改。",
+  "张三": "zhangsan@example.com",
+  "李四": "lisi@example.com"
+}

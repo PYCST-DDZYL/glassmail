@@ -1,0 +1,8 @@
+GlassMail
+Copyright 2026 GlassMail contributors
+
+This product includes software adapted from rokid-muse-aiui
+(https://github.com/Eis4TY/rokid-muse-aiui), licensed under the Apache License 2.0:
+  - glasses/lib/voice-input.js: adapted from lib/voice-input.js
+    (changed: pcmLevel inlined instead of imported).
+  - scripts/install.py: install/launch approach modelled on pairing/scripts/setup.py.

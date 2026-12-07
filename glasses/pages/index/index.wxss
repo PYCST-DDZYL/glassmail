@@ -1,0 +1,15 @@
+.app {width:480px;height:352px;box-sizing:border-box;background-color:var(--color-background);color:#ffffff;display:flex;flex-direction:column;font-family:sans-serif;}
+.top {height:32px;flex-shrink:0;display:flex;flex-direction:row;align-items:center;justify-content:space-between;}
+.title {font-size:18px;font-weight:500;line-height:24px;white-space:nowrap;}
+.mode {font-size:12px;line-height:18px;padding:0 4px;border:1px solid #ffffff;border-radius:4px;white-space:nowrap;}
+.body {height:280px;flex-shrink:0;box-sizing:border-box;}
+.center {height:280px;display:flex;flex-direction:column;justify-content:center;}
+.big {display:block;font-size:22px;line-height:32px;white-space:pre-wrap;word-break:break-all;}
+.meter {width:480px;height:8px;margin-top:16px;border:1px solid #ffffff;box-sizing:border-box;}
+.meter-fill {height:6px;background-color:#ffffff;}
+.draft {height:280px;width:480px;}
+.field {display:block;font-size:16px;line-height:24px;word-break:break-all;}
+.mail-body {display:block;margin-top:8px;font-size:18px;line-height:27px;white-space:pre-wrap;word-break:break-all;}
+.bar {height:40px;flex-shrink:0;display:flex;flex-direction:row;justify-content:flex-end;align-items:center;}
+.action {margin-left:6px;height:30px;padding:0 10px;display:flex;align-items:center;justify-content:center;border:1px solid #ffffff;border-radius:4px;font-size:16px;color:#ffffff;background-color:var(--color-background);white-space:nowrap;}
+.focused {border:3px solid #ffffff;}
