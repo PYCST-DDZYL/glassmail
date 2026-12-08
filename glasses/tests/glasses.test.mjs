@@ -135,6 +135,7 @@ test('swipe moves the highlighted button; server error is shown', async () => {
   const p = page({fetchImpl: async (url) => url.endsWith('/api/draft') ? response(422, {error: 'ai', message: '通讯录里没找到收件人'}) : response(200, {ok: true})});
   p.onLoad({demoText: '给王五发邮件'}); await flush();
   assert.equal(p.data.phase, 'error'); assert.equal(p.data.message, '通讯录里没找到收件人');
+  assert.deepEqual(p.data.actions.map((a) => a.id), ['redo', 'new']);
   p.go('draft');
   key(p, 'onKeyUp', 'ArrowDown');
   assert.equal(p.data.actions[p.data.focus].id, 'redo');

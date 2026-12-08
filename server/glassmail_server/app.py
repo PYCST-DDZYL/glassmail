@@ -13,7 +13,7 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import ai, outbound
+from . import __version__, ai, outbound
 from .store import Store
 
 MAX_BODY = 1_000_000
@@ -58,6 +58,15 @@ class App:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         self.store = store or Store(settings.data_dir / 'glassmail.db')
         self.ai, self.outbound, self.log = ai_module, outbound_module, log
+        self._purged_at = 0
+        self.purge()
+
+    def purge(self):
+        """Old drafts hold e-mail text: delete them after GLASSMAIL_KEEP_DAYS (at most hourly)."""
+        if time.time() - self._purged_at < 3600:
+            return
+        self._purged_at = time.time()
+        self.store.purge(self.settings.keep_days * 86400)
 
     def handle(self, method, path, headers, body):
         if method == 'OPTIONS':
@@ -70,14 +79,15 @@ class App:
             raise ApiError(401, 'unauthorized', '眼镜没有授权，请重新安装并配置 token')
         if method == 'GET' and path == '/api/health':
             s = self.settings
-            return 200, {'ok': True, 'device': device['name'], 'dry_run': s.dry_run,
+            return 200, {'ok': True, 'version': __version__, 'device': device['name'], 'dry_run': s.dry_run,
                          'demo_drafter': s.demo_drafter, 'server_asr': s.asr_ready, 'telegram': s.telegram_ready}
         if method != 'POST':
             raise ApiError(405, 'method', '方法不对')
         try:
             data = json.loads(body or b'{}')
-            assert isinstance(data, dict)
-        except (ValueError, AssertionError):
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
             raise ApiError(400, 'bad_json', '请求格式不对')
         if path == '/api/draft':
             return 200, self.draft(device, data)
@@ -89,6 +99,7 @@ class App:
         raise ApiError(404, 'not_found', '没有这个接口')
 
     def draft(self, device, data):
+        self.purge()
         contacts = load_contacts(self.settings.contacts_file)
         text = data.get('text')
         audio = data.get('pcm_base64')
@@ -127,7 +138,7 @@ class App:
         except outbound.SendError as e:
             self.store.finish_send(draft['id'], False, str(e))
             raise ApiError(502, 'send_failed', str(e))
-        self.store.finish_send(draft['id'], True)
+        self.store.finish_send(draft['id'], True, ref=ref)
         prefix = '[演示，未真正发送] ' if s.dry_run else ''
         notified = self.outbound.notify_telegram(
             s, f"{prefix}📧 已发给 {draft['contact']} <{draft['to_email']}>\n主题：{draft['subject']}\n\n{draft['body']}")
@@ -145,7 +156,12 @@ def make_handler(app):
             started = time.time()
             status, payload = 500, {'error': 'internal', 'message': '服务器出错了'}
             try:
-                length = int(self.headers.get('Content-Length') or 0)
+                try:
+                    length = int(self.headers.get('Content-Length') or 0)
+                    if length < 0:
+                        raise ValueError
+                except ValueError:
+                    raise ApiError(400, 'bad_length', '请求格式不对') from None
                 if length > MAX_BODY:
                     raise ApiError(413, 'too_large', '请求太大')
                 body = self.rfile.read(length) if length else b''
@@ -181,7 +197,7 @@ def make_handler(app):
 def serve(app, host, port):
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
     s = app.settings
-    app.log(f'GlassMail listening on http://{host}:{port}  '
+    app.log(f'GlassMail {__version__} listening on http://{host}:{port}  '
             f'({"演示发送：只写入 data/outbox" if s.dry_run else "真实发送"}；'
             f'{"演示起草：未配置 AI 模型" if s.demo_drafter else "AI 起草：" + s.ai_chat_model}；'
             f'服务器语音识别{"：" + s.asr_model if s.asr_ready else "未配置（用眼镜自带）"}；'

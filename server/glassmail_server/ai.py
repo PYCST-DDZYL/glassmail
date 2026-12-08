@@ -76,7 +76,7 @@ def asr_style(settings):
 
 def transcribe(settings, pcm, contact_names):
     if not settings.asr_ready:
-        raise AIError('服务器没配置语音识别（ASR_MODEL），请用眼镜自带识别')
+        raise AIError('眼镜自带识别用不了，服务器也没配语音识别（.env 里的 ASR_MODEL）')
     hint = '通讯录：' + '、'.join(contact_names)  # helps spell contact names right
     wav = wav_from_pcm16(pcm)
     if asr_style(settings) == 'chat':

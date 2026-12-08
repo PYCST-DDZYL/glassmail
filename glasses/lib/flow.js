@@ -8,7 +8,7 @@ const ACTIONS = {
   recording: [{ id: 'stop', label: '说完了' }, { id: 'abort', label: '取消' }],
   draft: [{ id: 'send', label: '发送' }, { id: 'redo', label: '重说' }, { id: 'cancel', label: '取消' }],
   sent: [{ id: 'new', label: '再写一封' }],
-  error: [{ id: 'new', label: '知道了' }],
+  error: [{ id: 'redo', label: '重说' }, { id: 'new', label: '知道了' }],
 };
 
 export function actionsFor(phase) {

@@ -72,7 +72,8 @@ class ServerTest(unittest.TestCase):
             with urllib.request.urlopen(req) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read())
+            with e:
+                return e.code, json.loads(e.read())
 
     def test_rejects_wrong_token(self):
         status, body = self.call('/api/health', token='gm_wrong')
@@ -83,6 +84,7 @@ class ServerTest(unittest.TestCase):
         status, body = self.call('/api/health')
         self.assertEqual((status, body['device'], body['dry_run'], body['demo_drafter']),
                          (200, 'test-glasses', True, True))
+        self.assertRegex(body['version'], r'^\d+\.\d+\.\d+$')
 
     def test_text_draft_then_send_once_writes_outbox_and_logs(self):
         status, d = self.call('/api/draft', {'text': '给张三发邮件，说明天的会改到下午三点'})
@@ -138,6 +140,50 @@ class ServerTest(unittest.TestCase):
     def test_token_is_stored_hashed(self):
         rows = self.app.store.db.execute('SELECT token_hash FROM devices').fetchall()
         self.assertTrue(all(self.token not in r[0] for r in rows))
+
+    def test_malformed_requests_get_400_not_500(self):
+        for body in (b'[1, 2]', b'"text"', b'{not json'):
+            req = urllib.request.Request(self.url + '/api/draft', data=body, method='POST',
+                                         headers={'Authorization': 'Bearer ' + self.token})
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(req)
+            self.assertEqual(cm.exception.code, 400)
+            cm.exception.close()
+
+    def test_history_has_no_mail_text_and_marks_demo_sends(self):
+        _, d = self.call('/api/draft', {'text': '给张三发邮件，说明天的会改到下午三点'})
+        self.call('/api/send', {'draft_id': d['draft_id']})
+        self.call('/api/draft', {'text': '给张三发邮件，说你好'})
+        rows = self.app.store.history()
+        self.assertEqual([r['status'] for r in rows], ['draft', 'sent'])
+        self.assertTrue(rows[1]['ref'].startswith('dry-run:'))
+        self.assertEqual(rows[1]['device'], 'test-glasses')
+        self.assertFalse({'body', 'transcript'} & set(rows[0]))
+
+    def test_old_drafts_are_purged(self):
+        _, old = self.call('/api/draft', {'text': '给张三发邮件，说你好'})
+        _, new = self.call('/api/draft', {'text': '给张三发邮件，说你好'})
+        self.app.store.db.execute('UPDATE drafts SET created_at=? WHERE id=?', (time.time() - 8 * 86400, old['draft_id']))
+        self.assertEqual(self.app.store.purge(7 * 86400), 1)
+        ids = [r[0] for r in self.app.store.db.execute('SELECT id FROM drafts')]
+        self.assertEqual(ids, [new['draft_id']])
+
+    def test_database_from_0_1_is_upgraded(self):
+        from glassmail_server.store import Store
+        path = Path(self.tmp.name) / 'old.db'
+        import sqlite3
+        db = sqlite3.connect(path)
+        db.executescript(
+            'CREATE TABLE drafts(id TEXT PRIMARY KEY, device_id TEXT NOT NULL, transcript TEXT NOT NULL,'
+            ' contact TEXT NOT NULL, to_email TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL,'
+            ' status TEXT NOT NULL, created_at REAL NOT NULL, sent_at REAL, error TEXT);')
+        db.close()
+        store = Store(path)
+        draft_id = store.save_draft('dev', 't', '张三', 'z@example.com', 's', 'b')
+        store.claim_for_send(draft_id, 'dev', 900, 10)
+        store.finish_send(draft_id, True, ref='<x@y>')
+        self.assertEqual(store.history()[0]['ref'], '<x@y>')
+        store.db.close()
 
 
 class DraftNormalizeTest(unittest.TestCase):

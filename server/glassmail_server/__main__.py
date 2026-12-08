@@ -1,8 +1,11 @@
-"""python -m glassmail_server setup | check | serve | devices add NAME | devices list | devices revoke ID | contacts"""
+"""python -m glassmail_server setup | check | serve | history | contacts | devices add NAME | devices list | devices revoke ID"""
 import argparse
+import os
 import sys
+import time
 from pathlib import Path
 
+from . import __version__
 from .app import App, ApiError, load_contacts, serve
 from .config import load_settings
 from .store import Store
@@ -10,6 +13,7 @@ from .store import Store
 
 def main():
     p = argparse.ArgumentParser(prog='glassmail_server')
+    p.add_argument('--version', action='version', version=f'GlassMail {__version__}')
     sub = p.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('serve')
     s.add_argument('--host', default='127.0.0.1')
@@ -18,7 +22,9 @@ def main():
     d.add_argument('action', choices=['add', 'list', 'revoke'])
     d.add_argument('arg', nargs='?')
     d.add_argument('--token-file', type=Path, help='write the new token here instead of printing it')
-    sub.add_parser('contacts')
+    sub.add_parser('contacts', help='list the address book')
+    h = sub.add_parser('history', help='recent drafts and sends (no e-mail text)')
+    h.add_argument('-n', type=int, default=20)
     sub.add_parser('setup', help='answer a few questions to write server/.env')
     c = sub.add_parser('check', help='try the AI, mail and Telegram settings once (sends no e-mail)')
     c.add_argument('--wav', type=Path, help='16 kHz mono wav to test server speech recognition with')
@@ -41,6 +47,18 @@ def main():
         sys.exit(0 if run_checks(settings, args.wav, args.say, args.telegram_test) else 1)
     if args.cmd == 'serve':
         serve(App(settings), args.host, args.port)
+    elif args.cmd == 'history':
+        rows = Store(settings.data_dir / 'glassmail.db').history(max(1, args.n))
+        if not rows:
+            print('还没有记录（超过 GLASSMAIL_KEEP_DAYS 天的会自动删除）')
+        labels = {'draft': '待确认', 'sending': '发送中断', 'sent': '已发送', 'failed': '失败', 'cancelled': '已取消'}
+        for r in rows:
+            when = time.strftime('%m-%d %H:%M', time.localtime(r['created_at']))
+            status = labels.get(r['status'], r['status'])
+            if (r['ref'] or '').startswith('dry-run:'):
+                status += '(演示)'
+            line = f"{when}  {status:<6} {r['device']}  → {r['contact']} <{r['to_email']}>  「{r['subject']}」"
+            print(line + (f"  {r['error']}" if r['error'] else ''))
     elif args.cmd == 'contacts':
         try:
             for name, email in load_contacts(settings.contacts_file).items():
@@ -54,7 +72,11 @@ def main():
                 sys.exit('用法：devices add <眼镜名字>')
             device_id, token = store.add_device(args.arg)
             if args.token_file:
-                args.token_file.write_text(token + '\n', encoding='utf-8')
+                # Only the owner may read the token (Windows ignores the mode bits).
+                args.token_file.parent.mkdir(parents=True, exist_ok=True)
+                fd = os.open(args.token_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    f.write(token + '\n')
                 print(f'已添加 {args.arg}（{device_id}），token 写入 {args.token_file}')
             else:
                 print(f'已添加 {args.arg}（{device_id}）。token 只显示这一次：\n{token}')

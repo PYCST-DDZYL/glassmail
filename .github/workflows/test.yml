@@ -1,0 +1,54 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.10', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: server tests
+        working-directory: server
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python -m unittest discover -s tests -v
+      - name: scripts compile
+        run: python -m py_compile scripts/install.py scripts/local_whisper.py scripts/simulate_glasses.py
+
+  glasses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: glasses tests
+        working-directory: glasses
+        run: node --test tests/
+
+  no-secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: private files are not committed
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)\.env$|contacts\.json$|\.token$|^tokens/[^R]|^server/data/' || true)
+          if [ -n "$bad" ]; then echo "These must not be in git:"; echo "$bad"; exit 1; fi
+      - name: no keys or tokens in tracked files
+        run: |
+          if git grep -nE 'sk-[A-Za-z0-9_-]{20,}|gm_[A-Za-z0-9_-]{30,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{30,}|AKIA[0-9A-Z]{16}' -- . ':!.github'; then
+            echo "Looks like a key or token is committed"; exit 1
+          fi

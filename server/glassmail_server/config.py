@@ -75,6 +75,7 @@ class Settings:
     asr_language: str = ''
     ai_chat_extra: dict = field(default_factory=dict)  # extra request fields, e.g. {"reasoning_effort": "none"}
     ai_timeout: int = 45
+    keep_days: int = 7           # drafts (with their text) are deleted after this many days
 
     @property
     def demo_drafter(self):
@@ -125,4 +126,5 @@ def load_settings():
         asr_language=os.environ.get('ASR_LANGUAGE', ''),
         ai_chat_extra=_json_object('AI_CHAT_EXTRA'),
         ai_timeout=_int('AI_TIMEOUT', 45),
+        keep_days=_int('GLASSMAIL_KEEP_DAYS', 7),
     )
