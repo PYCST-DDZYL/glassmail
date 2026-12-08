@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "main": "app.js",
-  "scripts": { "test": "node --test tests/" },
+  "scripts": { "test": "node --test tests/glasses.test.mjs" },
   "dependencies": {}
 }
