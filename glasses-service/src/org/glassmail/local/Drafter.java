@@ -17,6 +17,11 @@ import java.util.Map;
 
 /** Turns one spoken sentence into {contact, subject, body} with the user's own OpenAI-compatible AI. */
 final class Drafter {
+    /** The AI did not answer in time (a busy service); worth one more try. */
+    static final class Slow extends DraftError {
+        Slow() { super("AI 服务太慢了，请再试一次", false); }
+    }
+
     static class DraftError extends Exception {
         final boolean noContact;
         final String suggest;
@@ -54,11 +59,11 @@ final class Drafter {
         }
         JSONObject reply;
         try {
-            reply = chat(store, req);
+            reply = chatRetry(store, req);
         } catch (HttpStatus e) {
             if (e.status != 400) throw new DraftError(e.getMessage(), false);
             req.remove("response_format"); // not every model supports JSON mode
-            reply = chat(store, req);
+            reply = chatRetry(store, req);
         }
         JSONObject r = normalize(extractJson(messageText(reply)), names, contacts, picked);
         String chosen = r.getString("contact");
@@ -95,12 +100,22 @@ final class Drafter {
         }
     }
 
+    /** A cloud AI is sometimes stuck for a minute; a fresh request usually answers in seconds. */
+    private static JSONObject chatRetry(Store store, JSONObject req) throws Exception {
+        try {
+            return chat(store, req);
+        } catch (Slow e) {
+            android.util.Log.i("GlassMail", "AI slow, retrying once");
+            return chat(store, req);
+        }
+    }
+
     private static JSONObject chat(Store store, JSONObject req) throws Exception {
         String base = store.get("ai_base").replaceAll("/+$", "");
         HttpURLConnection c = (HttpURLConnection) new URL(base + "/chat/completions").openConnection();
         try {
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(45000);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(25000);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json");
@@ -119,7 +134,7 @@ final class Drafter {
         } catch (HttpStatus e) {
             throw e;
         } catch (java.net.SocketTimeoutException e) {
-            throw new DraftError("AI 服务太慢了，请再试一次", false);
+            throw new Slow();
         } catch (java.io.IOException e) {
             throw new DraftError("连不上 AI 服务，检查眼镜网络", false);
         } finally {

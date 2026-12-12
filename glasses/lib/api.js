@@ -18,7 +18,8 @@ export class ApiError extends Error {
   constructor(message, code = 'error', status = 0, suggest = '') { super(message); this.code = code; this.status = status; this.suggest = suggest; }
 }
 
-export function createApi({ fetch: fetcher, config, timeoutMs = 60000 }) {
+// 75 s: the glasses retry a stuck AI once (2 x 33 s at most) before giving up.
+export function createApi({ fetch: fetcher, config, timeoutMs = 75000 }) {
   async function request(path, body) {
     if (!config) throw new ApiError('还没配置服务器，请用安装脚本重新安装', 'no_config');
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
