@@ -1,25 +1,85 @@
 <view class="app">
   <view class="top">
-    <text class="title">GlassMail · {{status}}</text>
-    <text ink:if="{{mode}}" class="mode">{{mode}}</text>
-  </view>
-  <view class="body">
-    <view ink:if="{{phase === 'idle'}}" class="center"><text class="big">{{hint}}</text><text class="small">{{engine}}</text></view>
-    <view ink:if="{{phase === 'recording'}}" class="center">
-      <text class="big">正在听……松开结束</text>
-      <view class="meter"><view class="meter-fill" style="width:{{level}}%;"></view></view>
-      <text ink:if="{{heard}}" class="heard">{{heard}}</text>
+    <view class="brand-row">
+      <view class="logo"><view class="env"><view class="env-flap"></view></view></view>
+      <text class="title">GlassMail</text>
+      <text ink:if="{{mode}}" class="mode">{{mode}}</text>
     </view>
-    <view ink:if="{{phase === 'working'}}" class="center"><text class="big">正在起草邮件……</text></view>
-    <view ink:if="{{phase === 'sending'}}" class="center"><text class="big">正在发送……</text></view>
+    <view class="steps">
+      <view class="step"><text class="step-num {{step === 1 ? 'num-on' : ''}}">1</text><text class="step-name {{step === 1 ? 'name-on' : ''}}">说</text></view>
+      <view class="step-line"></view>
+      <view class="step"><text class="step-num {{step === 2 ? 'num-on' : ''}}">2</text><text class="step-name {{step === 2 ? 'name-on' : ''}}">看</text></view>
+      <view class="step-line"></view>
+      <view class="step"><text class="step-num {{step === 3 ? 'num-on' : ''}}">3</text><text class="step-name {{step === 3 ? 'name-on' : ''}}">发</text></view>
+    </view>
+  </view>
+
+  <view class="body">
+    <view ink:if="{{phase === 'idle'}}" class="center">
+      <view class="halo"><view class="orb">
+        <view class="mic"></view><view class="mic-arc"></view><view class="mic-stem"></view>
+      </view></view>
+      <text class="lead">单击触摸板，开始说话</text>
+      <text class="hint">比如：“给我自己发邮件，说明天下午三点开会”</text>
+    </view>
+
+    <view ink:if="{{phase === 'recording'}}" class="center">
+      <view class="wave">
+        <view class="wbar" style="height:{{6 + level * 0.18}}px;"></view>
+        <view class="wbar" style="height:{{6 + level * 0.32}}px;"></view>
+        <view class="wbar" style="height:{{6 + level * 0.46}}px;"></view>
+        <view class="wbar" style="height:{{6 + level * 0.56}}px;"></view>
+        <view class="wbar" style="height:{{6 + level * 0.46}}px;"></view>
+        <view class="wbar" style="height:{{6 + level * 0.32}}px;"></view>
+        <view class="wbar" style="height:{{6 + level * 0.18}}px;"></view>
+      </view>
+      <text class="lead">{{status}}</text>
+      <view class="quote"><text class="quote-text {{heard ? '' : 'dim'}}">{{heard ? heard : '说出收件人和要写的内容，说完单击'}}</text></view>
+    </view>
+
+    <view ink:if="{{phase === 'working' || phase === 'sending'}}" class="center">
+      <view class="dots"><view class="dot"></view><view class="dot dot-mid"></view><view class="dot dot-dim"></view></view>
+      <text class="lead">{{status}}</text>
+      <text class="hint">{{phase === 'working' ? 'AI 正在帮你写，几秒钟' : '正在用你的邮箱发出'}}</text>
+    </view>
+
     <scroll-view ink:if="{{phase === 'draft'}}" class="draft" scroll-y="{{true}}" scroll-top="{{scrollTop}}">
-      <text class="field">收件人：{{contact}} &lt;{{toEmail}}&gt;</text>
-      <text class="field">主题：{{subject}}</text>
+      <view class="card">
+        <view class="avatar"><text class="avatar-text">{{initial}}</text></view>
+        <view class="who">
+          <text class="to-name">{{contact}}</text>
+          <text class="to-mail">{{toEmail}}</text>
+        </view>
+      </view>
+      <text class="subject">{{subject}}</text>
       <text class="mail-body">{{body}}</text>
     </scroll-view>
-    <view ink:if="{{phase === 'sent' || phase === 'error'}}" class="center"><text class="big">{{message}}</text></view>
+
+    <view ink:if="{{phase === 'pick'}}" class="pick">
+      <text class="pick-title">{{status}}</text>
+      <text ink:if="{{heard}}" class="pick-heard">听到：{{heard}}</text>
+      <scroll-view class="pick-list" scroll-y="{{true}}" scroll-top="{{focus > 3 ? (focus - 3) * 44 : 0}}">
+        <button ink:for="{{actions}}" ink:key="id" class="pick-item {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
+      </scroll-view>
+    </view>
+
+    <view ink:if="{{phase === 'sent'}}" class="center">
+      <view class="halo"><view class="orb"><view class="check"></view></view></view>
+      <text class="lead">{{message}}</text>
+      <text class="hint">单击再写一封</text>
+    </view>
+
+    <view ink:if="{{phase === 'error'}}" class="center">
+      <view class="alert"><text class="alert-text">!</text></view>
+      <text class="lead lead-small">{{message}}</text>
+      <view ink:if="{{heard}}" class="quote"><text class="quote-label">听到</text><text class="quote-text">{{heard}}</text></view>
+    </view>
   </view>
-  <view class="bar">
-    <button ink:for="{{actions}}" ink:key="id" class="action {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
+
+  <view class="bar" ink:if="{{phase !== 'pick'}}">
+    <text class="bar-hint">{{actions.length > 1 ? '滑动切换 · 单击确定' : ''}}</text>
+    <view class="buttons">
+      <button ink:for="{{actions}}" ink:key="id" class="action {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
+    </view>
   </view>
 </view>

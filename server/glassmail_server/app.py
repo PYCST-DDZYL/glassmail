@@ -77,6 +77,9 @@ class App:
             raise ApiError(404, 'not_found', '没有这个接口')
         if not device:
             raise ApiError(401, 'unauthorized', '眼镜没有授权，请重新安装并配置 token')
+        if method == 'GET' and path == '/api/contacts':
+            # Names only: the glasses show them so the user can pick a recipient.
+            return 200, {'contacts': list(load_contacts(self.settings.contacts_file))}
         if method == 'GET' and path == '/api/health':
             s = self.settings
             return 200, {'ok': True, 'version': __version__, 'device': device['name'], 'dry_run': s.dry_run,
@@ -103,6 +106,9 @@ class App:
         contacts = load_contacts(self.settings.contacts_file)
         text = data.get('text')
         audio = data.get('pcm_base64')
+        picked = data.get('contact')
+        if picked is not None and (not isinstance(picked, str) or picked not in contacts):
+            raise ApiError(400, 'unknown_contact', '通讯录里没有这个人')
         try:
             if isinstance(audio, str) and audio:
                 if len(audio) > 700_000:
@@ -117,7 +123,9 @@ class App:
             if not isinstance(text, str) or not text.strip():
                 raise ApiError(400, 'empty', '没有内容')
             text = text.strip()[:1000]
-            result = self.ai.draft(self.settings, text, contacts)
+            result = self.ai.draft(self.settings, text, contacts, picked)
+        except ai.NoContact as e:
+            raise ApiError(422, 'no_contact', str(e))
         except ai.AIError as e:
             raise ApiError(422, 'ai', str(e))
         to_email = contacts[result['contact']]

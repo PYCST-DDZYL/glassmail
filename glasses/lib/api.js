@@ -24,31 +24,42 @@ export function createApi({ fetch: fetcher, config, timeoutMs = 60000 }) {
     const controller = typeof AbortController === 'function' ? new AbortController() : null;
     let timer;
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => { controller?.abort(); reject(new ApiError('服务器响应超时', 'timeout')); }, timeoutMs);
+      timer = setTimeout(() => {
+        reject(new ApiError('服务器响应超时', 'timeout'));
+        controller?.abort();
+      }, timeoutMs);
     });
     try {
-      const response = await Promise.race([
-        fetcher(config.server + path, {
+      async function exchange() {
+        const response = await fetcher(config.server + path, {
           method: body ? 'POST' : 'GET',
           headers: { Authorization: 'Bearer ' + config.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
           body: body ? JSON.stringify(body) : undefined,
           signal: controller?.signal,
           timeout: timeoutMs,
-        }),
-        timeout,
-      ]);
-      let data = {};
-      try { data = await response.json(); } catch (_) { data = {}; }
-      if (!response.ok) throw new ApiError(data.message || ('服务器错误 ' + response.status), data.error || 'http', response.status);
-      return data;
+        });
+        let data;
+        try { data = await response.json(); } catch (_) { data = null; }
+        if (!response.ok) throw new ApiError(data?.message || ('服务器错误 ' + response.status), data?.error || 'http', response.status);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          throw new ApiError('服务器返回格式不对', 'invalid_response');
+        }
+        return data;
+      }
+      return await Promise.race([exchange(), timeout]);
     } catch (error) {
       if (error instanceof ApiError) throw error;
+      // The local edition talks to the GlassMail app on these glasses (port 8788).
+      if (/^http:\/\/127\.0\.0\.1:8788$/.test(config.server)) {
+        throw new ApiError('GlassMail 后台没运行：在眼镜应用列表里点 GlassMail', 'network');
+      }
       throw new ApiError('连不上服务器，检查网络', 'network');
     } finally { clearTimeout(timer); }
   }
   return {
     health: () => request('/api/health'),
-    draftFromText: (text) => request('/api/draft', { text }),
+    contacts: () => request('/api/contacts'),
+    draftFromText: (text, contact) => request('/api/draft', contact ? { text, contact } : { text }),
     draftFromVoice: (pcm_base64) => request('/api/draft', { pcm_base64 }),
     send: (draft_id) => request('/api/send', { draft_id }),
     cancel: (draft_id) => request('/api/cancel', { draft_id }),

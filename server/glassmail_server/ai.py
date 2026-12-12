@@ -23,6 +23,10 @@ class AIError(Exception):
     """Message is safe to show on the glasses."""
 
 
+class NoContact(AIError):
+    """The recipient was not said or is not in the contact list; the glasses let the user pick one."""
+
+
 class _HTTPError(AIError):
     def __init__(self, status):
         super().__init__({401: 'AI Key 不对或已失效', 403: 'AI Key 没有权限用这个模型',
@@ -131,10 +135,11 @@ def extract_json(text):
     raise AIError('AI 起草结果格式不对，请再说一次')
 
 
-def draft(settings, text, contacts):
+def draft(settings, text, contacts, contact=None):
+    """`contact` is a recipient the user already picked on the glasses (a name in `contacts`)."""
     names = list(contacts)
     if settings.demo_drafter:
-        return demo_draft(text, names)
+        return demo_draft(text, names, contact)
     signature = f'结尾署名「{settings.mail_from_name}」' if settings.mail_from_name else '结尾不要署名'
     request = {
         'model': settings.ai_chat_model,
@@ -143,7 +148,8 @@ def draft(settings, text, contacts):
         'response_format': {'type': 'json_object'},
         'messages': [
             {'role': 'system', 'content': SYSTEM_PROMPT.format(signature=signature)},
-            {'role': 'user', 'content': '通讯录：' + json.dumps(names, ensure_ascii=False) + '\n用户说：' + text},
+            {'role': 'user', 'content': ('收件人已选定：' + contact if contact else '通讯录：' + json.dumps(names, ensure_ascii=False))
+                                        + '\n用户说：' + text},
         ],
         **settings.ai_chat_extra,
     }
@@ -155,7 +161,7 @@ def draft(settings, text, contacts):
             raise
         request.pop('response_format', None)  # not every model supports JSON mode
         data = _post(url, settings.ai_api_key, json.dumps(request).encode(), 'application/json', settings.ai_timeout)
-    return normalize(extract_json(_message_text(data)), names, contacts)
+    return normalize(extract_json(_message_text(data)), names, contacts, contact)
 
 
 _EMPTY = {'', 'null', 'none', 'no', '无', '没有', 'n/a'}
@@ -185,15 +191,17 @@ def match_contact(value, names, contacts=None):
     return max(inside, key=len) if len(inside) == 1 else None
 
 
-def normalize(result, names, contacts=None):
+def normalize(result, names, contacts=None, fixed=None):
     if not isinstance(result, dict):
         raise AIError('AI 起草结果格式不对，请再说一次')
-    contact = match_contact(result.get('contact'), names, contacts)
+    contact = fixed or match_contact(result.get('contact'), names, contacts)
     subject = _clean(result.get('subject'))[:80]
     body = _clean(result.get('body'))[:5000]
     problem = _clean(result.get('problem'))
     if not contact:
-        raise AIError('通讯录里没找到收件人，请说通讯录里的名字')
+        raise NoContact('没听出发给谁，请选收件人')
+    if fixed and body:
+        problem = ''  # "didn't say who" no longer applies once the user picked someone
     if problem or not body:  # a reported problem wins over a possibly made-up body
         raise AIError(problem[:120] if problem else '没听清要发什么内容，请再说一次')
     if not subject:
@@ -205,13 +213,15 @@ _DEMO = re.compile(r'(?:给|发给|跟)?\s*(?P<who>.+?)\s*发(?:一)?(?:封|个|
                    r'(?:说|内容是|告诉(?:他|她|对方))?[，,：:\s]*(?P<what>.+)', re.S)
 
 
-def demo_draft(text, names):
+def demo_draft(text, names, fixed=None):
     """Rule-based stand-in for the AI, only for trying the flow without a model."""
-    hits = [n for n in names if n in text]
+    hits = [fixed] if fixed else [n for n in names if n in text]
     m = _DEMO.search(text)
     what = (m.group('what') if m else '').strip(' 。.')
+    if fixed and not what:
+        what = text.strip(' 。.')  # recipient already picked: the whole sentence is the message
     if not hits:
-        raise AIError('通讯录里没找到收件人（演示模式只认通讯录里的原名）')
+        raise NoContact('没听出发给谁，请选收件人')
     if not what:
         raise AIError('演示模式：请按「给张三发邮件，说……」的格式说')
     contact = max(hits, key=len)

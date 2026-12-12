@@ -2,17 +2,28 @@ import wx from 'wx';
 import {createVoiceInput} from '../../lib/voice-input.js';
 import {createNativeAsr} from '../../lib/native-asr.js';
 import {readConfig, createApi} from '../../lib/api.js';
-import {actionsFor, statusFor, canRecord, moveFocus, sentMessage} from '../../lib/flow.js';
+import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions} from '../../lib/flow.js';
 
-const LONG_PRESS_MS = 600;
+// Which of the three header steps (说 / 看 / 发) is lit.
+const STEP = {idle: 1, recording: 1, working: 2, pick: 2, draft: 2, sending: 3, sent: 3};
+
+const PREVIEW = {
+  recording: ['recording', {level: 70, heard: '给我自己发邮件，说明天下午三点开会'}],
+  working: ['working', {}],
+  pick: ['pick', {heard: '发邮件说明天下午三点开会', actions: pickActions(['我自己', '同事'])}],
+  draft: ['draft', {contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会', body: '明天下午三点有个会议，记得带上电脑。'}],
+  sent: ['sent', {message: '已发给 我自己'}],
+  error: ['error', {message: '连不上 AI 服务，检查眼镜网络', heard: '测试一下这个能不能成功发送邮件'}],
+};
+
 function trace(event, data = {}) { console.log('[GlassMail]', JSON.stringify({event, ...data})); }
 function clear(id) { if (id !== undefined && id !== null) clearTimeout(id); }
 
 export default {
   data: {
-    phase: 'idle', status: '就绪', mode: '', hint: '长按触摸板说：给张三发邮件，说……',
+    phase: 'idle', step: 1, status: '就绪', mode: '',
     actions: [], focus: 0, level: 0, scrollTop: 0, heard: '', engine: '',
-    contact: '', toEmail: '', subject: '', body: '', transcript: '', message: '',
+    contact: '', initial: '', toEmail: '', subject: '', body: '', transcript: '', message: '',
   },
 
   onLoad(params = {}) {
@@ -29,25 +40,31 @@ export default {
     this.go('idle');
     trace('loaded', {configured: !!this._config});
     this.checkServer();
+    // Design check only: `preview` shows one screen with sample text (no server calls).
+    if (typeof params.preview === 'string' && PREVIEW[params.preview]) { this._gen++; this.go(...PREVIEW[params.preview]); return; }
     if (typeof params.demoText === 'string' && params.demoText.trim()) this.draftText(params.demoText.trim().slice(0, 500));
   },
-  onShow() { this._active = true; },
+  onShow() {
+    this._active = true;
+    // Pick up server changes (e.g. demo mode switched off) when the page comes back.
+    if (this._api && this.data.phase === 'idle') this.checkServer();
+  },
   onHide() { this.cleanup(); },
-  onUnload() { this.cleanup(); },
+  onUnload() { this.cleanup(); this._gen++; },
   cleanup() {
     this._active = false;
-    this._gen++;
-    clear(this._pressTimer); this._pressTimer = null; this._pressAt = 0;
+    // A send can complete while this page is hidden and shown again later.
+    if (this.data.phase !== 'sending') this._gen++;
     this._voice?.abort();
     this._other()?.abort();
     if (this.data.phase === 'recording' || this.data.phase === 'working') this.go('idle');
   },
 
   go(phase, patch = {}) {
-    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, ...patch});
+    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, step: STEP[phase] || 0, ...patch});
   },
-  fail(message) {
-    this.go('error', {message});
+  fail(message, heard = '') {
+    this.go('error', {message, heard});
     trace('error', {phase: this.data.phase});
   },
 
@@ -55,7 +72,7 @@ export default {
     if (!this._config) { this.fail('还没配置服务器，请用安装脚本重新安装'); return; }
     try {
       const h = await this._api.health();
-      const mode = [h.dry_run ? '演示发送' : '', h.demo_drafter ? '演示起草' : ''].filter(Boolean).join(' · ');
+      const mode = h.dry_run ? '演示' : h.demo_drafter ? '演示起草' : '';
       this.setData({mode});
       trace('server.ok', {dryRun: h.dry_run, demo: h.demo_drafter});
     } catch (error) {
@@ -135,19 +152,23 @@ export default {
 
   // ---- drafting and sending ---------------------------------------------
   async draftVoice(note) { await this.makeDraft(() => this._api.draftFromVoice(note.pcm_base64)); },
-  async draftText(text) { await this.makeDraft(() => this._api.draftFromText(text)); },
-  async makeDraft(call) {
+  async draftText(text, contact) { await this.makeDraft(() => this._api.draftFromText(text, contact), text); },
+  async makeDraft(call, heard = '') {
     const gen = ++this._gen;
     this.go('working', {message: ''});
     try {
       const d = await call();
       if (gen !== this._gen || !this._active) return;
       this._draftId = d.draft_id;
-      this.go('draft', {contact: d.contact, toEmail: d.to_email, subject: d.subject, body: d.body,
+      this.go('draft', {contact: d.contact, initial: String(d.contact || '?').slice(0, 1), toEmail: d.to_email, subject: d.subject, body: d.body,
         transcript: d.transcript, scrollTop: 0});
       trace('draft.ready');
     } catch (error) {
-      if (gen === this._gen && this._active) this.fail(error.message);
+      if (gen !== this._gen || !this._active) return;
+      // Recipient not said / not recognised: let the user pick one instead of starting over.
+      if (error.code === 'no_contact' && heard) { await this.showPicker(heard); return; }
+      // Show what the glasses heard, so a cut-off sentence or a misheard name is obvious.
+      this.fail(error.message, heard.slice(-80));
     }
   },
   async send() {
@@ -157,14 +178,40 @@ export default {
     this.go('sending');
     try {
       const result = await this._api.send(id);
+      if (gen !== this._gen) return;
+      if (result.sent !== true) {
+        this._draftId = null;
+        this.fail('发送结果未确认，请先查看发件记录，再决定是否重发');
+        return;
+      }
       this._draftId = null;
-      if (gen !== this._gen || !this._active) return;
       this.go('sent', {message: sentMessage(result, draft)});
       trace('mail.sent', {dryRun: result.dry_run});
     } catch (error) {
-      this._draftId = null;  // a draft is never retried automatically
-      if (gen === this._gen && this._active) this.fail(error.message);
+      if (gen !== this._gen) return;
+      this._draftId = null;
+      const unconfirmed = !error.status || (error.status >= 500 && error.code !== 'send_failed');
+      this.fail(unconfirmed ? '发送结果未确认，请先查看发件记录，再决定是否重发' : error.message);
     }
+  },
+  async showPicker(text) {
+    const gen = ++this._gen;
+    this._pickText = text;
+    try {
+      const {contacts} = await this._api.contacts();
+      if (gen !== this._gen || !this._active) return;
+      if (!Array.isArray(contacts) || !contacts.length) { this.fail('通讯录是空的，先加联系人', text); return; }
+      this.go('pick', {actions: pickActions(contacts.map(String)), heard: text.slice(-80), message: ''});
+      trace('pick.show', {count: contacts.length});
+    } catch (error) {
+      if (gen === this._gen && this._active) this.fail(error.message, text.slice(-80));
+    }
+  },
+  changeRecipient() {
+    const text = this.data.transcript;
+    if (this.data.phase !== 'draft' || !text) return;
+    this.dropDraft();
+    this.showPicker(text);
   },
   dropDraft() {
     const id = this._draftId; this._draftId = null;
@@ -175,30 +222,31 @@ export default {
   runAction(id) {
     trace('action', {id});
     if (id === 'send') this.send();
-    else if (id === 'redo') this.startRecording();
+    else if (id === 'talk' || id === 'redo') this.startRecording();
     else if (id === 'cancel') this.cancelDraft();
     else if (id === 'stop') this.stopRecording();
     else if (id === 'abort') this.abortRecording();
     else if (id === 'new') this.go('idle', {message: ''});
+    else if (id === 'change') this.changeRecipient();
+    else if (id.startsWith('pick:') && this.data.phase === 'pick' && this._pickText) this.draftText(this._pickText, id.slice(5));
   },
   activate() { const a = this.data.actions[this.data.focus]; if (a) this.runAction(a.id); },
-  handleAction(event) { this.runAction(event.currentTarget.dataset.action); },
+  handleAction(event) {
+    // A click can arrive twice (once with an unrendered template id); only run buttons on screen.
+    const id = event && event.currentTarget && event.currentTarget.dataset && event.currentTarget.dataset.action;
+    if (this.data.actions.some((a) => a.id === id)) this.runAction(id);
+  },
 
   // ---- touchpad ------------------------------------------------------------
-  // Long press: start talking, release: stop (hold to talk). Tap: run the
-  // highlighted button. Swipe: move highlight, or scroll a long draft.
+  // Tap: run the highlighted button (说话 / 结束 / 发送 / a contact ...).
+  // Swipe: move the highlight, or scroll a long draft. Back: cancel.
   onKeyDown(event) {
-    if (event.code !== 'Enter' || this._pressAt) return;
-    this._pressAt = Date.now(); this._long = false;
-    this._pressTimer = setTimeout(() => {
-      this._long = true;
-      if (canRecord(this.data.phase)) this.startRecording();
-    }, LONG_PRESS_MS);
+    if (event.code === 'Enter') event.preventDefault?.();
   },
   onKeyUp(event) {
     if (event.code === 'Backspace') {
       if (this.data.phase === 'recording') { this.abortRecording(); event.preventDefault?.(); }
-      else if (this.data.phase === 'draft') { this.cancelDraft(); event.preventDefault?.(); }
+      else if (this.data.phase === 'draft' || this.data.phase === 'pick') { this.cancelDraft(); event.preventDefault?.(); }
       return;
     }
     if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
@@ -210,8 +258,7 @@ export default {
     }
     if (event.code !== 'Enter') return;
     event.preventDefault?.();
-    clear(this._pressTimer); this._pressTimer = null; this._pressAt = 0;
-    if (this._long) { this._long = false; if (this.data.phase === 'recording') this.stopRecording(); return; }
+    // Tap to start talking (说话), tap again to finish (focus starts on 结束).
     this.activate();
   },
   onVoiceWakeup(event) { event.preventDefault?.(); this.startRecording(); },

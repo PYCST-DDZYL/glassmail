@@ -41,8 +41,10 @@ def run(argv, check=True):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--serial', required=True)
-    ap.add_argument('--token-file', type=Path, required=True)
+    ap.add_argument('--token-file', type=Path)
     group = ap.add_mutually_exclusive_group(required=True)
+    group.add_argument('--install-only', action='store_true',
+                       help='install and open GlassMail without configuring a mail server')
     group.add_argument('--local', action='store_true')
     group.add_argument('--server')
     ap.add_argument('--demo-text', help='open with this sentence already drafted (for trying without a microphone)')
@@ -54,21 +56,26 @@ def main():
     for tool in ('adb', 'aix'):
         if not shutil.which(tool):
             sys.exit(f'找不到 {tool}，请把它加入 PATH')
-    token = args.token_file.read_text(encoding='utf-8').strip()
-    if not re.fullmatch(r'gm_[A-Za-z0-9_-]{20,}', token):
-        sys.exit('token 文件内容不对')
-    server = f'http://127.0.0.1:{PORT}' if args.local else args.server.rstrip('/')
-    if not args.local and not server.startswith('https://'):
+    token = None
+    if not args.install_only:
+        if args.token_file is None:
+            ap.error('--local 和 --server 需要 --token-file')
+        token = args.token_file.read_text(encoding='utf-8').strip()
+        if not re.fullmatch(r'gm_[A-Za-z0-9_-]{20,}', token):
+            sys.exit('token 文件内容不对')
+    server = f'http://127.0.0.1:{PORT}' if args.local else (args.server or '').rstrip('/')
+    if args.server is not None and not server.startswith('https://'):
         sys.exit('远程服务器必须用 https://')
     app = json.loads((APP / 'app.json').read_text(encoding='utf-8'))
     agent_id = app['agentId']
     if (APP / '.aix/agent-id').read_text().strip() != agent_id.removeprefix('develop.rokid.agent.'):
         sys.exit('app.json 和 .aix/agent-id 的应用 ID 不一致，停止')
 
-    print(f'眼镜：{args.serial}\n应用：{app["agentName"]}（{agent_id}）\n服务器：{server}\n'
-          f'语音识别：{"服务器" if args.server_asr else "眼镜自带（不行时自动改用服务器）"}')
+    print(f'眼镜：{args.serial}\n应用：{app["agentName"]}（{agent_id}）')
+    if server:
+        print(f'服务器：{server}\n语音识别：{"服务器" if args.server_asr else "眼镜自带（不行时自动改用服务器）"}')
     if args.dry_run:
-        print('将执行：aix install → ' + ('adb reverse → ' if args.local else '') + 'aix launch-page（带服务器和 token 参数）')
+        print('将执行：aix install → ' + ('adb reverse → ' if args.local else '') + 'aix launch-page')
         return
 
     devices = run(['adb', 'devices'])
@@ -80,6 +87,10 @@ def main():
     for other in ('b8978d4a-0fde-49b9-a58f-5e6262506798',):  # Muse
         if other in before and other not in after:
             sys.exit('警告：安装后 Muse 不见了，请检查')
+    if args.install_only:
+        run(['aix', 'launch-page', str(APP), 'pages/index/index', '-s', args.serial])
+        print('GlassMail 已安装并打开。发邮件需要配置服务器。')
+        return
     if args.local:
         run(['adb', '-s', args.serial, 'reverse', f'tcp:{PORT}', f'tcp:{PORT}'])
     params = {'server': server, 'token': token, 'asr': 'server' if args.server_asr else 'auto', **({'demoText': args.demo_text} if args.demo_text else {})}

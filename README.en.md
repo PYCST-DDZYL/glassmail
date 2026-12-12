@@ -2,7 +2,7 @@
 
 Send an e-mail from Rokid glasses with one sentence.
 
-Hold the touchpad and say "email Zhang San that tomorrow's meeting moves to 3 pm" → the glasses show a draft written by AI → tap **Send**.
+Tap the touchpad, say "email Zhang San that tomorrow's meeting moves to 3 pm", tap again → the glasses show a draft written by AI → tap **Send**.
 
 ![Four glasses screens: idle, listening, AI draft, sent](docs/screens.png)
 

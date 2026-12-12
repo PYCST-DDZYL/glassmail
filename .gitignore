@@ -14,3 +14,8 @@ __pycache__/
 !glasses/.aix/
 node_modules/
 .DS_Store
+
+# local glasses service build
+build/
+glasses-service/release.keystore
+scripts/set_ai.ps1

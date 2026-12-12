@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {readConfig, createApi, CONFIG_KEY} from '../lib/api.js';
-import {actionsFor, statusFor, canRecord, moveFocus, sentMessage} from '../lib/flow.js';
+import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions} from '../lib/flow.js';
 import {createNativeAsr, readResults} from '../lib/native-asr.js';
 
 const TOKEN = 'gm_' + 'a'.repeat(43);
@@ -46,13 +46,117 @@ test('api reports network failure and timeout in plain words', async () => {
 });
 
 test('flow: actions, recording permission and focus wrap', () => {
-  assert.deepEqual(actionsFor('draft').map((a) => a.id), ['send', 'redo', 'cancel']);
+  assert.deepEqual(actionsFor('draft').map((a) => a.id), ['send', 'redo', 'change', 'cancel']);
   assert.equal(actionsFor('working').length, 0);
   assert.equal(statusFor('sending'), '正在发送');
   for (const p of ['working', 'sending', 'recording']) assert.equal(canRecord(p), false);
+  assert.deepEqual(actionsFor('idle').map((a) => a.id), ['talk']);
   assert.equal(canRecord('draft'), true);
   assert.equal(moveFocus(0, 3, -1), 2);
-  assert.match(sentMessage({dry_run: true}, {contact: '张三'}), /没有真正发给 张三/);
+  assert.equal(sentMessage({dry_run: true}, {contact: '张三'}), '演示邮件已保存');
+});
+
+test('API deadline includes the response body and invalid success JSON is rejected', async () => {
+  const config = {server: 'http://s', token: TOKEN};
+  const stalled = createApi({config, timeoutMs: 10, fetch: async () => ({
+    ok: true, json: () => new Promise(() => {}),
+  })});
+  await assert.rejects(stalled.health(), {code: 'timeout'});
+  const invalid = createApi({config, fetch: async () => ({
+    ok: true, json: async () => { throw new SyntaxError(); },
+  })});
+  await assert.rejects(invalid.send('d1'), {code: 'invalid_response'});
+});
+
+test('send completion updates a hidden page and an unclear result does not claim success', async () => {
+  const log = [];
+  const base = server(log);
+  for (const payload of [{sent: true, dry_run: true}, {}]) {
+    let complete;
+    const p = page({fetchImpl: (url, opts) => url.endsWith('/api/send')
+      ? new Promise((resolve) => { complete = resolve; }) : base(url, opts)});
+    p.onLoad({});
+    await p.draftText('给张三发邮件');
+    const sending = p.send();
+    p.onHide();
+    complete(response(200, payload));
+    await sending;
+    p.onShow();
+    assert.equal(p.data.phase, payload.sent ? 'sent' : 'error');
+    if (!payload.sent) assert.match(p.data.message, /查看发件记录/);
+  }
+});
+
+test('a failed draft shows what the glasses heard', async () => {
+  const base = server([]);
+  const p = page({fetchImpl: (url, opts) => url.endsWith('/api/draft')
+    ? response(422, {error: 'unknown_contact', message: '通讯录里没找到收件人'}) : base(url, opts)});
+  p.onLoad({}); await flush();
+  await p.draftText('给王五发邮件');
+  assert.equal(p.data.phase, 'error');
+  assert.equal(p.data.message, '通讯录里没找到收件人');
+  assert.equal(p.data.heard, '给王五发邮件');
+  p.fail('别的错误');
+  assert.equal(p.data.heard, '');
+});
+
+test('mouse clicks: only buttons on screen run, a duplicate template click is ignored', async () => {
+  const p = page({fetchImpl: server([])});
+  p.onLoad({}); await flush();
+  const click = (id) => p.handleAction({currentTarget: {dataset: {action: id}}});
+  click('{{item.id}}'); click('send');
+  assert.equal(p.data.phase, 'idle');
+  click('talk');
+  assert.equal(p.data.phase, 'recording');
+});
+
+test('coming back to the page refreshes demo / real mode', async () => {
+  let dry = true; const base = server([]);
+  const p = page({fetchImpl: (url, opts) => url.endsWith('/api/health')
+    ? response(200, {ok: true, dry_run: dry, demo_drafter: false}) : base(url, opts)});
+  p.onLoad({}); await flush();
+  assert.equal(p.data.mode, '演示');
+  dry = false; p.onHide(); p.onShow(); await flush();
+  assert.equal(p.data.mode, '');
+});
+
+test('recipient not recognised -> pick from the contact list -> draft to that person', async () => {
+  const bodies = []; const base = server([]);
+  const p = page({fetchImpl: async (url, opts) => {
+    if (url.endsWith('/api/contacts')) return response(200, {contacts: ['张三', '我自己']});
+    if (url.endsWith('/api/draft')) {
+      const body = JSON.parse(opts.body); bodies.push(body);
+      if (!body.contact) return response(422, {error: 'no_contact', message: '没听出发给谁，请选收件人'});
+      return response(200, {draft_id: 'd2', contact: body.contact, to_email: 'me@example.com', subject: '测试', body: '发送邮件测试', transcript: body.text});
+    }
+    return base(url, opts);
+  }});
+  p.onLoad({}); await flush();
+  await p.draftText('你好你好。发送邮件测试。'); await flush();
+  assert.equal(p.data.phase, 'pick');
+  assert.equal(p.data.status, '发给谁？');
+  assert.equal(p.data.heard, '你好你好。发送邮件测试。');
+  assert.deepEqual(p.data.actions.map((a) => a.label), ['张三', '我自己', '重说', '取消']);
+  key(p, 'onKeyUp', 'ArrowDown');
+  assert.equal(p.data.focus, 1);
+  tap(p); await flush(); await flush();
+  assert.deepEqual(bodies.at(-1), {text: '你好你好。发送邮件测试。', contact: '我自己'});
+  assert.equal(p.data.phase, 'draft'); assert.equal(p.data.contact, '我自己');
+  // 换人 on the draft goes back to the list with the same sentence; mouse click on a name works too
+  p.runAction('change'); await flush();
+  assert.equal(p.data.phase, 'pick');
+  p.handleAction({currentTarget: {dataset: {action: 'pick:张三'}}}); await flush(); await flush();
+  assert.deepEqual(bodies.at(-1), {text: '你好你好。发送邮件测试。', contact: '张三'});
+  assert.equal(p.data.contact, '张三');
+  // back from the picker cancels
+  p.runAction('change'); await flush();
+  key(p, 'onKeyUp', 'Backspace');
+  assert.equal(p.data.phase, 'idle');
+});
+
+test('picker list: one button per contact plus 重说 and 取消', () => {
+  assert.deepEqual(pickActions(['张三']).map((a) => a.id), ['pick:张三', 'redo', 'cancel']);
+  assert.equal(canRecord('pick'), true);
 });
 
 // ---- page harness: run pages/index/index.js with fake wx, voice and fetch ----
@@ -64,7 +168,7 @@ function page({fetchImpl, Recognizer = null, config = {}}) {
   const sandbox = {
     wx: storage({[CONFIG_KEY]: {server: 'http://s', token: TOKEN, ...config}}), fetch: fetchImpl, console: {log() {}},
     createVoiceInput: () => voice,
-    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage,
+    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions,
     setTimeout(fn) { const id = ++next; timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); }, Date,
   };
   vm.runInNewContext(source, sandbox);
@@ -75,6 +179,7 @@ function page({fetchImpl, Recognizer = null, config = {}}) {
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const key = (p, type, code) => p[type]({code, preventDefault() {}});
+const tap = (p) => { key(p, 'onKeyDown', 'Enter'); key(p, 'onKeyUp', 'Enter'); };
 
 function server(log) {
   return async (url, opts) => {
@@ -87,14 +192,14 @@ function server(log) {
   };
 }
 
-test('hold to talk -> draft -> tap sends exactly once', async () => {
+test('tap to talk, tap to finish -> draft -> tap sends exactly once', async () => {
   const log = []; const p = page({fetchImpl: server(log)});
   p.onLoad({}); await flush();
-  assert.equal(p.data.mode, '演示发送');
-  key(p, 'onKeyDown', 'Enter'); p.fire();
+  assert.equal(p.data.mode, '演示');
+  tap(p);
   assert.equal(p.data.phase, 'recording'); assert.equal(p.voice.started, true);
   p._voice.onstart();
-  key(p, 'onKeyUp', 'Enter');
+  tap(p);
   assert.equal(p.voice.stopped, true);
   p._voice.onrecorded({pcm_base64: 'AAAA', duration: 1}); p._voice.onend(); await flush();
   assert.equal(p.data.phase, 'draft');
@@ -103,15 +208,15 @@ test('hold to talk -> draft -> tap sends exactly once', async () => {
   key(p, 'onKeyDown', 'Enter'); key(p, 'onKeyUp', 'Enter');  // double tap while sending
   await flush();
   assert.equal(p.data.phase, 'sent');
-  assert.match(p.data.message, /演示模式/);
+  assert.equal(p.data.message, '演示邮件已保存');
   assert.equal(log.filter((x) => x === '/api/send').length, 1);
 });
 
-test('releasing before the microphone opens returns to idle instead of hanging', () => {
+test('finishing before the microphone opens returns to idle instead of hanging', () => {
   const p = page({fetchImpl: server([])});
   p.onLoad({});
-  key(p, 'onKeyDown', 'Enter'); p.fire();
-  key(p, 'onKeyUp', 'Enter');
+  tap(p);
+  tap(p);
   assert.equal(p.data.phase, 'idle'); assert.equal(p.voice.aborted, true);
 });
 
@@ -159,22 +264,34 @@ test('readResults handles standard and flat events', () => {
   assert.deepEqual(readResults(null), {final: '', interim: ''});
 });
 
-test('glasses recognizer: hold, speak, release -> text goes to the server, no audio', async () => {
+test('glasses recognizer: tap, speak, tap -> text goes to the server, no audio', async () => {
   const bodies = []; const log = [];
   const base = server(log);
   const Rec = fakeRecognizer();
   const p = page({Recognizer: Rec, fetchImpl: async (url, opts) => { if (opts.body) bodies.push(JSON.parse(opts.body)); return base(url, opts); }});
   p.onLoad({}); await flush();
   assert.equal(p.data.engine, '眼镜识别');
-  key(p, 'onKeyDown', 'Enter'); p.fire();
+  tap(p);
   assert.equal(Rec.last.lang, 'zh-CN'); assert.equal(Rec.last.continuous, true); assert.equal(p.voice.started, undefined);
   Rec.last.onstart();
   Rec.last.onresult(result('给张三发邮件', false));
   assert.equal(p.data.heard, '给张三发邮件');
-  key(p, 'onKeyUp', 'Enter');
+  tap(p);
   assert.equal(Rec.last.stopped, true);
   Rec.last.onresult(result('给张三发邮件，说明天开会', true)); Rec.last.onend(); await flush();
   assert.equal(p.data.phase, 'draft');
+  assert.deepEqual(bodies[0], {text: '给张三发邮件，说明天开会'});
+});
+
+test('glasses recognizer: finished first phrase plus unfinished tail are both sent', async () => {
+  const bodies = []; const base = server([]);
+  const Rec = fakeRecognizer();
+  const p = page({Recognizer: Rec, fetchImpl: async (url, opts) => { if (opts.body) bodies.push(JSON.parse(opts.body)); return base(url, opts); }});
+  p.onLoad({}); await flush();
+  tap(p); Rec.last.onstart();
+  Rec.last.onresult(result('给张三发邮件，', true));
+  Rec.last.onresult({resultIndex: 1, results: [{0: {transcript: '给张三发邮件，'}, isFinal: true}, {0: {transcript: '说明天开会'}, isFinal: false}]});
+  tap(p); Rec.last.onend(); await flush();
   assert.deepEqual(bodies[0], {text: '给张三发邮件，说明天开会'});
 });
 
@@ -182,7 +299,7 @@ test('glasses recognizer unavailable at start -> falls back to recording for the
   const Rec = fakeRecognizer({failStart: true});
   const p = page({Recognizer: Rec, fetchImpl: server([])});
   p.onLoad({}); await flush();
-  key(p, 'onKeyDown', 'Enter'); p.fire();
+  tap(p);
   assert.equal(p.voice.started, true);
   assert.equal(p.data.engine, '服务器识别');
   assert.equal(p.data.phase, 'recording');
@@ -192,8 +309,8 @@ test('glasses recognizer heard nothing -> says so instead of drafting', async ()
   const log = []; const Rec = fakeRecognizer();
   const p = page({Recognizer: Rec, fetchImpl: server(log)});
   p.onLoad({}); await flush();
-  key(p, 'onKeyDown', 'Enter'); p.fire(); Rec.last.onstart();
-  key(p, 'onKeyUp', 'Enter'); Rec.last.onend(); await flush();
+  tap(p); Rec.last.onstart();
+  tap(p); Rec.last.onend(); await flush();
   assert.equal(p.data.phase, 'error'); assert.match(p.data.message, /没听清/);
   assert.ok(!log.includes('/api/draft'));
 });
@@ -202,7 +319,7 @@ test('recognizer error mid-sentence is shown; asr=server config skips the recogn
   const Rec = fakeRecognizer();
   const p = page({Recognizer: Rec, fetchImpl: server([])});
   p.onLoad({}); await flush();
-  key(p, 'onKeyDown', 'Enter'); p.fire(); Rec.last.onstart();
+  tap(p); Rec.last.onstart();
   Rec.last.onerror({error: 'network'}); Rec.last.onend();
   assert.equal(p.data.phase, 'error'); assert.equal(p.data.message, '语音识别需要网络');
   const p2 = page({Recognizer: fakeRecognizer(), fetchImpl: server([]), config: {asr: 'server'}});

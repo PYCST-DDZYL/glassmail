@@ -55,7 +55,8 @@ export function createNativeAsr({ g = globalThis, lang = 'zh-CN', maxMs = MAX_MS
     current = null;
     clearTimeout(run.timer);
     clearTimeout(run.startTimer);
-    const text = (run.final + (run.final ? '' : run.interim)).trim();
+    // Keep the unfinished tail too: tapping 结束 often lands before the last phrase is final.
+    const text = (run.final + run.interim).trim();
     if (text && !run.aborted && api.ontext) api.ontext(text);
     if (api.onend) api.onend();
   }

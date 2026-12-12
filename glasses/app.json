@@ -1,7 +1,7 @@
 {
   "agentId": "develop.rokid.agent.e360c762-0bf8-428d-8995-aee62da52b8f",
-  "agentName": "GlassMail",
-  "agentDesc": "对眼镜说一句话，起草邮件，确认后发送。",
+  "agentName": "邮件助手",
+  "agentDesc": "GlassMail：对眼镜说一句话，起草邮件，确认后发送。说「打开邮件助手」或「我要发邮件」打开。",
   "nativeVersion": "1.0.0",
   "inkVersion": ">=0.17.0",
   "permissions": [

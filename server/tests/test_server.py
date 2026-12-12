@@ -34,8 +34,8 @@ class FakeAI:
         self.transcribed.append(len(pcm))
         return '给张三发邮件，说明天的会改到下午三点'
 
-    def draft(self, s, text, contacts):
-        return ai.demo_draft(text, list(contacts))
+    def draft(self, s, text, contacts, contact=None):
+        return ai.demo_draft(text, list(contacts), contact)
 
 
 class ServerTest(unittest.TestCase):
@@ -114,7 +114,17 @@ class ServerTest(unittest.TestCase):
 
     def test_unknown_contact_is_refused(self):
         status, body = self.call('/api/draft', {'text': '给王五发邮件，说你好'})
-        self.assertEqual((status, body['error']), (422, 'ai'))
+        self.assertEqual((status, body['error']), (422, 'no_contact'))
+
+    def test_contact_list_and_picked_recipient(self):
+        status, body = self.call('/api/contacts')
+        self.assertEqual((status, body), (200, {'contacts': ['张三']}))  # names only, no addresses
+        status, body = self.call('/api/draft', {'text': '你好你好，发送邮件测试', 'contact': '张三'})
+        self.assertEqual(status, 200)
+        self.assertEqual((body['contact'], body['to_email']), ('张三', 'zhangsan@example.com'))
+        for bad in ('王五', 'zhangsan@example.com', 3):
+            status, body = self.call('/api/draft', {'text': '发邮件说你好', 'contact': bad})
+            self.assertEqual((status, body['error']), (400, 'unknown_contact'))
 
     def test_other_device_cannot_send_my_draft(self):
         _, d = self.call('/api/draft', {'text': '给张三发邮件，说你好'})
@@ -195,8 +205,11 @@ class DraftNormalizeTest(unittest.TestCase):
     def test_ai_problem_is_shown(self):
         with self.assertRaisesRegex(ai.AIError, '没说'):
             ai.normalize({'contact': '张三', 'problem': '没说要发什么', 'body': '编出来的正文'}, ['张三'])
-        with self.assertRaisesRegex(ai.AIError, '通讯录里没找到'):
+        with self.assertRaises(ai.NoContact):
             ai.normalize({'problem': '未指定收件人'}, ['张三'])
+        # once the user picked the recipient, "didn't say who" is no longer a problem
+        self.assertEqual(ai.normalize({'contact': None, 'problem': '未指定收件人', 'body': '测试'}, ['张三'],
+                                      fixed='张三')['contact'], '张三')
 
     def test_wav_header(self):
         wav = ai.wav_from_pcm16(b'\0\0' * 100)
@@ -256,6 +269,14 @@ class AIClientTest(unittest.TestCase):
         self.assertEqual(path, '/v1/chat/completions')
         self.assertNotIn('Authorization', headers)
         self.assertEqual(json.loads(body)['response_format'], {'type': 'json_object'})
+
+    def test_picked_recipient_is_told_to_the_model(self):
+        stub, s = self.run_stub([chat_reply('{"contact": null, "subject": "测试", "body": "发送邮件测试"}')])
+        result = ai.draft(s, '你好你好，发送邮件测试', self.CONTACTS, '李四')
+        self.assertEqual(result['contact'], '李四')
+        prompt = json.loads(stub.requests[0][2])['messages'][1]['content']
+        self.assertIn('收件人已选定：李四', prompt)
+        self.assertNotIn('张三', prompt)
 
     def test_json_mode_rejected_is_retried_without_it(self):
         stub, s = self.run_stub([(400, {'error': 'no json mode'}),

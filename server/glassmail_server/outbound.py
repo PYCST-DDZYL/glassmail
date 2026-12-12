@@ -34,7 +34,13 @@ def send_mail(settings, msg):
         return 'dry-run:' + path.name
     if not settings.smtp_ready:
         raise SendError('服务器没配置发件邮箱')
-    _smtp(settings, lambda server: server.send_message(msg))
+    def submit(server):
+        try:
+            server.send_message(msg)
+        except (smtplib.SMTPServerDisconnected, OSError):
+            raise SendError('邮件服务器连接中断，发送结果未确认，请先查看发件记录') from None
+
+    _smtp(settings, submit)
     return msg['Message-ID']
 
 
@@ -47,20 +53,28 @@ def check_smtp_login(settings):
 
 def _smtp(settings, action):
     context = ssl.create_default_context()
+    server = None
     try:
         if settings.smtp_port == 465:
             server = smtplib.SMTP_SSL(settings.smtp_host, 465, context=context, timeout=30)
         else:
             server = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30)
-        with server:
-            if settings.smtp_port != 465:
-                server.starttls(context=context)
-            server.login(settings.smtp_user, settings.smtp_password)
-            action(server)
+        if settings.smtp_port != 465:
+            server.starttls(context=context)
+        server.login(settings.smtp_user, settings.smtp_password)
+        action(server)
     except smtplib.SMTPAuthenticationError:
         raise SendError('发件邮箱登录失败，检查服务器上的邮箱密码（Gmail/QQ/163 要用应用专用密码或授权码）') from None
     except (smtplib.SMTPException, OSError):
         raise SendError('邮件服务器拒绝或连不上，邮件没发出') from None
+    finally:
+        if server is not None:
+            # The DATA reply determines acceptance. A shutdown failure must
+            # not turn an accepted message into a reported send failure.
+            try:
+                server.close()
+            except OSError:
+                pass
 
 
 def telegram_call(token, method, params=None, timeout=10):
@@ -76,7 +90,7 @@ def telegram_call(token, method, params=None, timeout=10):
                          403: '机器人被你屏蔽了，或还没在这个会话里'}.get(e.code, f'Telegram 返回 HTTP {e.code}')) from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise SendError('连不上 Telegram') from None
-    if reply.get('ok') is not True:
+    if not isinstance(reply, dict) or reply.get('ok') is not True:
         raise SendError('Telegram 拒绝了请求')
     return reply.get('result')
 
