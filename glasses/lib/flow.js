@@ -3,13 +3,14 @@
 //   idle -> recording -> working -> draft -> countdown (5 s, cancel) -> sending -> sent
 //                                       \-> (cancel) idle          any -> error
 //   idle -> people (QR code + live contact list)    voice "添加联系人…" -> contact -> done
-export const PHASES = ['idle', 'recording', 'working', 'pick', 'draft', 'countdown', 'sending', 'sent', 'error', 'people', 'contact', 'done'];
+export const PHASES = ['idle', 'recording', 'working', 'pick', 'draft', 'editing', 'revising', 'countdown', 'sending', 'sent', 'error', 'people', 'contact', 'done'];
 export const COUNTDOWN_SECONDS = 5;
 
 const ACTIONS = {
   idle: [{ id: 'talk', label: '说话' }, { id: 'people', label: '联系人' }],
   recording: [{ id: 'stop', label: '结束' }, { id: 'abort', label: '取消' }],
-  draft: [{ id: 'send', label: '发送' }, { id: 'redo', label: '重说' }, { id: 'change', label: '换人' }, { id: 'cancel', label: '取消' }],
+  draft: [{ id: 'send', label: '发送' }, { id: 'edit', label: '修改' }, { id: 'change', label: '换人' }, { id: 'cancel', label: '取消' }],
+  editing: [{ id: 'stop', label: '结束' }, { id: 'abort', label: '取消' }],
   countdown: [{ id: 'hold', label: '取消发送' }],
   sent: [{ id: 'new', label: '再写' }],
   people: [{ id: 'new', label: '返回' }],
@@ -24,7 +25,7 @@ export function actionsFor(phase) {
 
 export function statusFor(phase) {
   return { idle: '就绪', recording: '正在听', working: '正在起草', pick: '发给谁？', draft: '确认后发送',
-    countdown: '即将发送', sending: '正在发送', sent: '已发送', error: '出错了', people: '联系人',
+    editing: '说出修改', revising: '正在修改', countdown: '即将发送', sending: '正在发送', sent: '已发送', error: '出错了', people: '联系人',
     contact: '确认联系人', done: '完成' }[phase] || '';
 }
 

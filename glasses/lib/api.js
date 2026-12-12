@@ -66,6 +66,7 @@ export function createApi({ fetch: fetcher, config, timeoutMs = 75000 }) {
     draftFromText: (text, contact) => request('/api/draft', contact ? { text, contact } : { text }),
     draftFromVoice: (pcm_base64) => request('/api/draft', { pcm_base64 }),
     send: (draft_id) => request('/api/send', { draft_id }),
+    revise: (draft_id, instruction) => request('/api/revise', { draft_id, instruction }),
     cancel: (draft_id) => request('/api/cancel', { draft_id }),
   };
 }

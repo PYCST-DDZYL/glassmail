@@ -43,28 +43,7 @@ final class Drafter {
         String name = store.get("from_name");
         String signature = name.isEmpty() ? "结尾不要署名" : "结尾署名「" + name + "」";
         String who = picked != null ? "收件人已选定：" + picked : "通讯录：" + new JSONArray(names).toString();
-        JSONObject req = new JSONObject();
-        req.put("model", store.get("ai_model"));
-        req.put("stream", false);
-        req.put("temperature", 0.3);
-        req.put("response_format", new JSONObject().put("type", "json_object"));
-        JSONArray messages = new JSONArray();
-        messages.put(new JSONObject().put("role", "system").put("content", String.format(Locale.ROOT, SYSTEM_PROMPT, signature)));
-        messages.put(new JSONObject().put("role", "user").put("content", who + "\n用户说：" + text));
-        req.put("messages", messages);
-        JSONObject extra = store.aiExtra();
-        for (Iterator<String> it = extra.keys(); it.hasNext(); ) {
-            String k = it.next();
-            req.put(k, extra.get(k));
-        }
-        JSONObject reply;
-        try {
-            reply = chatRetry(store, req);
-        } catch (HttpStatus e) {
-            if (e.status != 400) throw new DraftError(e.getMessage(), false);
-            req.remove("response_format"); // not every model supports JSON mode
-            reply = chatRetry(store, req);
-        }
+        JSONObject reply = ask(store, String.format(Locale.ROOT, SYSTEM_PROMPT, signature), who + "\n用户说：" + text);
         JSONObject r = normalize(extractJson(messageText(reply)), names, contacts, picked);
         String chosen = r.getString("contact");
         // Never send on a guess: the person must be named in what was said. The AI may map a
@@ -73,6 +52,59 @@ final class Drafter {
             throw new DraftError("没听准收件人，请确认发给谁", true, chosen);
         }
         return r;
+    }
+
+    static final String REVISE_PROMPT = "你是邮件修改助手。用户戴着眼镜看着这封邮件，口头说出一个修改要求。\n"
+            + "严格按要求改：只改要求涉及的地方，其余文字、标点、换行一个字都不要动，不要润色，不要添加用户没说的内容。\n"
+            + "要求可以是：加一句话、删掉某个字词或句子、替换文字、加减标点、改标题、调整语气等。\n"
+            + "只输出一个 JSON 对象，不要任何别的文字，键为：\n"
+            + "  subject: 修改后的主题（没要求改就原样照抄）\n"
+            + "  body: 修改后的完整正文\n"
+            + "  problem: 要求听不懂、找不到要改的文字、或有多处都符合而无法确定改哪一处时，用一句很短的话说明（如：信里有两处「好的」，要改哪一处？），并把 subject、body 原样照抄；否则填 null\n"
+            + "要求是换收件人时，problem 填「换收件人请点“换人”」。";
+
+    /** Applies one spoken edit ("在开会后面加一句…", "删掉最后一句") to the current draft. */
+    static JSONObject revise(Store store, String subject, String body, String instruction) throws Exception {
+        JSONObject current = new JSONObject().put("subject", subject).put("body", body);
+        JSONObject r = extractJson(messageText(ask(store, REVISE_PROMPT,
+                "当前邮件（JSON）：" + current.toString() + "\n修改要求：" + instruction)));
+        String problem = clean(r.opt("problem"));
+        if (!problem.isEmpty()) throw new DraftError(cut(problem, 80), false);
+        String newSubject = clean(r.opt("subject"));
+        String newBody = r.opt("body") instanceof String ? ((String) r.opt("body")).trim() : "";
+        if (newBody.isEmpty()) throw new DraftError("没改成功，请换个说法再说一次", false);
+        if (newSubject.isEmpty()) newSubject = subject;
+        return new JSONObject().put("subject", cut(newSubject, 80)).put("body", cut(newBody, 5000));
+    }
+
+    /** One JSON-mode chat request with the user's AI settings; falls back to plain mode if JSON mode is refused. */
+    private static JSONObject ask(Store store, String system, String user) throws Exception {
+        JSONObject req = new JSONObject();
+        req.put("model", store.get("ai_model"));
+        req.put("stream", false);
+        req.put("temperature", 0.3);
+        req.put("response_format", new JSONObject().put("type", "json_object"));
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", system));
+        messages.put(new JSONObject().put("role", "user").put("content", user));
+        req.put("messages", messages);
+        JSONObject extra = store.aiExtra();
+        for (Iterator<String> it = extra.keys(); it.hasNext(); ) {
+            String k = it.next();
+            req.put(k, extra.get(k));
+        }
+        try {
+            return chatRetry(store, req);
+        } catch (HttpStatus e) {
+            if (e.status != 400) throw new DraftError(e.getMessage(), false);
+            req.remove("response_format"); // not every model supports JSON mode
+            req.remove("temperature");     // nor a temperature (some thinking models)
+            try {
+                return chatRetry(store, req);
+            } catch (HttpStatus again) {
+                throw new DraftError(again.getMessage(), false);
+            }
+        }
     }
 
     /** One tiny request to check the key, address and model during setup. */

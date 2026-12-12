@@ -43,7 +43,7 @@
       <text class="hint">{{phase === 'working' ? 'AI 正在帮你写，几秒钟' : '正在用你的邮箱发出'}}</text>
     </view>
 
-    <scroll-view ink:if="{{phase === 'draft'}}" class="draft" scroll-y="{{true}}" scroll-top="{{scrollTop}}">
+    <scroll-view ink:if="{{phase === 'draft' || phase === 'editing' || phase === 'revising'}}" class="draft" scroll-y="{{true}}" scroll-top="{{scrollTop}}">
       <view class="card">
         <view class="avatar"><text class="avatar-text">{{initial}}</text></view>
         <view class="who">
@@ -131,7 +131,10 @@
   </view>
 
   <view class="bar" ink:if="{{phase !== 'pick'}}">
-    <text class="bar-hint">{{actions.length > 1 ? '滑动切换 · 单击确定' : ''}}</text>
+    <text ink:if="{{phase === 'editing'}}" class="bar-hint bar-live">{{heard ? heard : '说出要怎么改…'}}</text>
+    <text ink:if="{{phase === 'revising'}}" class="bar-hint bar-live">正在修改…</text>
+    <text ink:if="{{phase !== 'editing' && phase !== 'revising' && notice}}" class="bar-hint bar-live">{{notice}}</text>
+    <text ink:if="{{phase !== 'editing' && phase !== 'revising' && !notice}}" class="bar-hint">{{actions.length > 1 ? '滑动切换 · 单击确定' : ''}}</text>
     <view class="buttons">
       <button ink:for="{{actions}}" ink:key="id" class="action {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
     </view>

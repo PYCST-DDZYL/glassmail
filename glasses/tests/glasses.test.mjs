@@ -48,7 +48,7 @@ test('api reports network failure and timeout in plain words', async () => {
 });
 
 test('flow: actions, recording permission and focus wrap', () => {
-  assert.deepEqual(actionsFor('draft').map((a) => a.id), ['send', 'redo', 'change', 'cancel']);
+  assert.deepEqual(actionsFor('draft').map((a) => a.id), ['send', 'edit', 'change', 'cancel']);
   assert.equal(actionsFor('working').length, 0);
   assert.equal(statusFor('sending'), '正在发送');
   for (const p of ['working', 'sending', 'recording']) assert.equal(canRecord(p), false);
@@ -249,7 +249,7 @@ test('swipe moves the highlighted button; server error is shown', async () => {
   assert.deepEqual(p.data.actions.map((a) => a.id), ['redo', 'new']);
   p.go('draft');
   key(p, 'onKeyUp', 'ArrowDown');
-  assert.equal(p.data.actions[p.data.focus].id, 'redo');
+  assert.equal(p.data.actions[p.data.focus].id, 'edit');
 });
 
 // ---- built-in (glasses) speech recognition ---------------------------------
@@ -442,4 +442,44 @@ test('联系人 screen shows the phone address and what the phone just added', a
   assert.equal(p.data.total, 2); assert.equal(p.data.last.name, '张三');
   key(p, 'onKeyUp', 'Backspace');
   assert.equal(p.data.phase, 'idle');
+});
+
+test('修改: speak a change with the email on screen; the new version replaces it; 撤销 goes back', async () => {
+  const revised = []; const cancelled = [];
+  const p = page({fetchImpl: async (url, opts) => {
+    const body = opts.body ? JSON.parse(opts.body) : {};
+    if (url.endsWith('/api/draft')) return response(200, {draft_id: 'v1', contact: '张三', to_email: 'z@qq.com', subject: '开会', body: '明天三点开会。', transcript: 't'});
+    if (url.endsWith('/api/revise')) {
+      revised.push(body);
+      if (body.instruction.includes('好的')) return response(422, {error: 'revise', message: '信里有两处「好的」，要改哪一处？'});
+      return response(200, {draft_id: 'v' + (revised.length + 1), contact: '张三', to_email: 'z@qq.com', subject: '开会', body: '明天三点开会，地点三楼。'});
+    }
+    if (url.endsWith('/api/cancel')) { cancelled.push(body.draft_id); return response(200, {cancelled: true}); }
+    return response(200, {ok: true});
+  }});
+  p.onLoad({}); await flush();
+  await p.draftText('给张三发邮件说明天三点开会'); await flush();
+  p.runAction('edit');
+  assert.equal(p.data.phase, 'editing'); assert.equal(p.voice.started, true);
+  assert.equal(p.data.body, '明天三点开会。');            // the email stays on screen while listening
+  p._voice.onstart(); p._voice.oninterim('在开会后面加');
+  assert.equal(p.data.heard, '在开会后面加');
+  key(p, 'onKeyUp', 'ArrowDown'); assert.equal(p.data.scrollTop, 80);   // swipe scrolls the email
+  p._voice.ontext('在开会后面加上地点三楼'); p._voice.onend(); await flush(); await flush();
+  assert.deepEqual(revised[0], {draft_id: 'v1', instruction: '在开会后面加上地点三楼'});
+  assert.equal(p.data.phase, 'draft'); assert.equal(p.data.body, '明天三点开会，地点三楼。');
+  assert.equal(p.data.notice, '');
+  // an unclear change keeps the email and shows a short note
+  p.runAction('edit'); p._voice.onstart(); p._voice.ontext('删掉好的'); p._voice.onend(); await flush(); await flush();
+  assert.equal(p.data.phase, 'draft'); assert.match(p.data.notice, /两处/); assert.equal(p.data.body, '明天三点开会，地点三楼。');
+  // 撤销 needs no AI
+  const calls = revised.length;
+  p.runAction('edit'); p._voice.onstart(); p._voice.ontext('撤销'); p._voice.onend(); await flush();
+  assert.equal(revised.length, calls);
+  assert.equal(p.data.body, '明天三点开会。'); assert.equal(p._draftId, 'v1');
+  p.runAction('edit'); p._voice.onstart(); p._voice.ontext('撤销。'); p._voice.onend(); await flush();
+  assert.equal(p.data.notice, '已经是最早的版本');
+  // back while listening returns to the email, not the start screen
+  p.runAction('edit'); key(p, 'onKeyUp', 'Backspace');
+  assert.equal(p.data.phase, 'draft');
 });

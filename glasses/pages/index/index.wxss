@@ -98,3 +98,4 @@
 .mini-av-text {font-size:12px;line-height:16px;font-weight:700;color:#000000;}
 .mini-name {font-size:15px;line-height:20px;}
 .pick-hint {display:block;font-size:15px;line-height:22px;font-weight:600;}
+.bar-live {max-width:200px;font-size:14px;line-height:19px;color:#ffffff;white-space:normal;word-break:break-all;}

@@ -191,6 +191,7 @@ final class Server {
             JSONObject data = parse(body);
             if (path.equals("/api/draft")) { json(out, 200, draft(data)); return; }
             if (path.equals("/api/send")) { json(out, 200, sendDraft(data)); return; }
+            if (path.equals("/api/revise")) { json(out, 200, revise(data)); return; }
             if (path.equals("/api/contacts/add")) {
                 try {
                     store.putContact(data.optString("name"), data.optString("email"));
@@ -284,6 +285,33 @@ final class Server {
         String id = java.util.UUID.randomUUID().toString();
         drafts.put(id, d);
         return new JSONObject().put("draft_id", id).put("transcript", text).put("contact", d.contact)
+                .put("to_email", d.to).put("subject", d.subject).put("body", d.body).put("dry_run", false);
+    }
+
+    /** A spoken edit makes a new draft version; the old one stays valid so the page can undo. */
+    private JSONObject revise(JSONObject data) throws Exception {
+        String instruction = data.optString("instruction", "").trim();
+        if (instruction.isEmpty()) throw new HttpError(400, "empty", "没听到修改要求");
+        if (instruction.length() > 500) instruction = instruction.substring(0, 500);
+        Draft old = drafts.get(data.optString("draft_id"));
+        if (old == null || old.used || System.currentTimeMillis() - old.created > DRAFT_TTL) throw new HttpError(404, "draft_not_found", "草稿过期了，请重说");
+        JSONObject r;
+        try {
+            r = Drafter.revise(store, old.subject, old.body, instruction);
+        } catch (Drafter.DraftError e) {
+            throw new HttpError(422, "revise", e.getMessage());
+        }
+        purge();
+        Draft d = new Draft();
+        d.contact = old.contact;
+        d.to = old.to;
+        d.subject = r.getString("subject");
+        d.body = r.getString("body");
+        d.text = old.text;
+        d.created = System.currentTimeMillis();
+        String id = java.util.UUID.randomUUID().toString();
+        drafts.put(id, d);
+        return new JSONObject().put("draft_id", id).put("transcript", d.text).put("contact", d.contact)
                 .put("to_email", d.to).put("subject", d.subject).put("body", d.body).put("dry_run", false);
     }
 

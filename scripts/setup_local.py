@@ -39,12 +39,19 @@ MAIL = {  # domain -> (smtp host, port, where to get the app password)
     '163.com': ('smtp.163.com', 465, '163 邮箱 → 设置 → POP3/SMTP → 授权码'),
     '126.com': ('smtp.126.com', 465, '126 邮箱 → 设置 → POP3/SMTP → 授权码'),
 }
-AI = [  # name, base url, default model, extra request fields
+AI = [  # name, base url, default model, extra request fields, where to get a key (checked 2026-12)
     ('OpenCode Go 订阅（GPT-6 Luna）', 'https://opencode.ai/inference/go/openai/v1', 'gpt-6-luna',
-     {'reasoning_effort': 'low'}),
-    ('阿里云百炼（通义千问）', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus', {}),
-    ('DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat', {}),
-    ('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini', {}),
+     {'reasoning_effort': 'low'}, 'opencode.ai → Go 控制台 → API Keys'),
+    ('DeepSeek', 'https://api.deepseek.com', 'deepseek-flash',
+     {'thinking': {'type': 'disabled'}}, 'https://platform.deepseek.com/api_keys'),
+    ('智谱 GLM', 'https://open.bigmodel.cn/api/paas/v4', 'glm-5.3-flashx',
+     {}, 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'),
+    ('Kimi（月之暗面）', 'https://api.moonshot.cn/v1', 'kimi-k3.1-pro-highspeed',
+     {'reasoning_effort': 'low'}, 'https://platform.kimi.com/console/api-keys'),
+    ('MiniMax', 'https://api.minimax.cn/v1', 'MiniMax-M3',
+     {'thinking': {'type': 'disabled'}}, 'https://platform.minimax.cn/user-center/basic-information/interface-key'),
+    ('阿里云百炼（通义千问）', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen3.8-flash',
+     {'enable_thinking': False}, 'https://bailian.console.aliyun.com （API-Key 页面；百炼控制台里显示的接口地址以控制台为准）'),
 ]
 
 
@@ -89,15 +96,18 @@ def settings_from_env(path, contacts_file):
 
 
 def ask_ai():
-    print('\n—— AI 起草 ——')
-    for i, (n, _, m, _) in enumerate(AI, 1):
+    print('\n—— AI 起草 ——（用你自己的 Key，只存在眼镜里）')
+    for i, (n, _, m, _, _) in enumerate(AI, 1):
         print(f'  {i}. {n}（{m}）')
     print(f'  {len(AI) + 1}. 其他（兼容 OpenAI 接口的服务）')
     pick = ask('选哪个（输入数字）', '1')
     while not (pick.isdigit() and 1 <= int(pick) <= len(AI) + 1):
         pick = ask(f'这里只填 1 到 {len(AI) + 1} 的数字，Key 在后面单独填', '1')
-    if pick.isdigit() and 1 <= int(pick) <= len(AI):
-        _, base, model, extra = AI[int(pick) - 1]
+    if int(pick) <= len(AI):
+        name, base, model, extra, where = AI[int(pick) - 1]
+        print(f'Key 在这里创建：{where}')
+        if '通义' in name:
+            base = ask('接口地址（百炼控制台显示的地址，以 /compatible-mode/v1 结尾）', base)
         model = ask('模型名', model)
     else:
         base, model, extra = ask('接口地址（以 /v1 结尾）'), ask('模型名'), {}

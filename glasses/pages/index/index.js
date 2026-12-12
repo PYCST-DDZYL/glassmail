@@ -7,7 +7,9 @@ import {parseContactCommand} from '../../lib/contacts.js';
 import {encodeQr} from '../../lib/qr.js';
 
 // Which of the three header steps (说 / 看 / 发) is lit.
-const STEP = {idle: 1, recording: 1, working: 2, pick: 2, draft: 2, countdown: 3, sending: 3, sent: 3};
+const STEP = {idle: 1, recording: 1, working: 2, pick: 2, draft: 2, editing: 2, revising: 2, countdown: 3, sending: 3, sent: 3};
+// Said while editing: go back one version, no AI needed.
+const UNDO = /^(撤销|撤回|改回去|改回来|还原|恢复原样|回到上一步|上一步|上一个版本)/;
 const QR_PX = 164;      // canvas size on the 联系人 screen
 const POLL_MS = 2000;   // how often the 联系人 screen checks for contacts added from the phone
 
@@ -17,6 +19,7 @@ const PREVIEW = {
   pick: ['pick', {heard: '发邮件说明天下午三点开会', actions: pickActions(['我自己', '同事'])}],
   draft: ['draft', {contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会', body: '明天下午三点有个会议，记得带上电脑。'}],
   sent: ['sent', {message: '已发给 我自己'}],
+  editing: ['editing', {contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会', body: '明天下午三点有个会议，记得带上电脑。', heard: '在会议后面加一句地点在三楼'}],
   countdown: ['countdown', {count: 5, contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会'}],
   people: ['people', {phoneUrl: 'http://192.168.1.23:8788/m', pin: '123456', people: [{name: '我自己', email: 'me@example.com', initial: '我'}, {name: '张三', email: '12345678@qq.com', initial: '张'}], total: 2, last: {action: 'add', name: '张三', email: '12345678@qq.com'}}],
   contact: ['contact', {newAction: 'add', newName: '张三', newEmail: '12345678@qq.com', initial: '张', heard: '添加联系人，张三，QQ 号 12345678'}],
@@ -31,7 +34,7 @@ export default {
   data: {
     phase: 'idle', step: 1, status: '就绪', mode: '',
     actions: [], focus: 0, level: 0, scrollTop: 0, heard: '', engine: '',
-    count: 0, pickHint: '', phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '',
+    count: 0, pickHint: '', notice: '', phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '',
     newAction: '', newName: '', newEmail: '', saving: false,
     contact: '', initial: '', toEmail: '', subject: '', body: '', transcript: '', message: '',
   },
@@ -39,6 +42,7 @@ export default {
   onLoad(params = {}) {
     this._active = true;
     this._gen = 0;
+    this._history = [];   // earlier versions of the draft, for 撤销
     this._config = readConfig(wx, params);
     this._api = createApi({fetch, config: this._config});
     this._recorder = createVoiceInput({wx});
@@ -57,6 +61,8 @@ export default {
       if (params.preview === 'contact') this.setData({actions: [{id: 'save', label: '保存'}, {id: 'new', label: '取消'}]});
       return;
     }
+    // Testing without speaking: demoText is "what was said", demoEdit one spoken change applied to the draft.
+    if (typeof params.demoEdit === 'string' && params.demoEdit.trim()) this._demoEdit = params.demoEdit.trim().slice(0, 300);
     if (typeof params.demoText === 'string' && params.demoText.trim()) this.handleText(params.demoText.trim().slice(0, 500));
   },
   onShow() {
@@ -76,10 +82,12 @@ export default {
     this._voice?.abort();
     this._other()?.abort();
     if (this.data.phase === 'recording' || this.data.phase === 'working') this.go('idle');
+    if (this.data.phase === 'editing' || this.data.phase === 'revising') this.go('draft');
   },
+  listening() { return this.data.phase === 'recording' || this.data.phase === 'editing'; },
 
   go(phase, patch = {}) {
-    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, step: STEP[phase] || 0, ...patch});
+    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, step: STEP[phase] || 0, notice: '', ...patch});
   },
   fail(message, heard = '') {
     this.go('error', {message, heard});
@@ -110,8 +118,8 @@ export default {
       if (!v) continue;
       const mine = () => this._voice === v;
       v.onlevel = (level) => { if (mine() && this._active && this.data.phase === 'recording') this.setData({level: Math.round(level * 100)}); };
-      v.onstart = () => { if (!mine()) return; this._voiceStarted = true; if (this._active) this.go('recording', {level: 0, heard: ''}); trace('voice.start', {engine: this._engine}); };
-      v.oninterim = (text) => { if (mine() && this._active && this.data.phase === 'recording') this.setData({heard: text.slice(-60)}); };
+      v.onstart = () => { if (!mine()) return; this._voiceStarted = true; if (this._active) this.go(this._editing ? 'editing' : 'recording', {level: 0, heard: ''}); trace('voice.start', {engine: this._engine}); };
+      v.oninterim = (text) => { if (mine() && this._active && this.listening()) this.setData({heard: text.slice(-60)}); };
       v.ontext = (text) => { if (mine()) { this._note = {text}; trace('voice.text', {chars: text.length}); } };
       v.onrecorded = (note) => { if (mine()) { this._note = note; trace('voice.recorded', {seconds: note.duration}); } };
       v.onerror = (event) => {
@@ -130,11 +138,17 @@ export default {
         if (this._fallback) {
           this._fallback = false;
           this.useInput('server');
-          if (this.data.phase === 'recording') { this._voiceStarted = false; this._voice.start(); }
-          else this.go('idle');
+          if (this.listening()) { this._voiceStarted = false; this._voice.start(); }
+          else this.go(this._editing ? 'draft' : 'idle');
           return;
         }
         const failed = this._failed; this._failed = null;
+        if (this._editing) {
+          // Editing never leaves the email: problems show as a short note under it.
+          if (note && note.text) this.reviseText(note.text);
+          else if (this.data.phase === 'editing') this.go('draft', {notice: failed || '没听清，请再说一次'});
+          return;
+        }
         if (note && note.text) this.handleText(note.text);
         else if (note && note.pcm_base64) this.draftVoice(note);
         else if (failed) this.fail(failed);
@@ -148,14 +162,25 @@ export default {
   startRecording() {
     if (!canRecord(this.data.phase)) return;
     this.dropDraft();
+    this._editing = false;
     this._gen++;
     this._note = null; this._failed = null; this._fallback = false; this._stopping = false;
     this._voiceStarted = false;
     this.go('recording', {level: 0, message: '', heard: ''});
     this._voice.start();
   },
+  // 修改: listen for one spoken change while the whole email stays on screen.
+  startEdit() {
+    if (this.data.phase !== 'draft' || !this._draftId) return;
+    this._editing = true;
+    this._gen++;
+    this._note = null; this._failed = null; this._fallback = false; this._stopping = false;
+    this._voiceStarted = false;
+    this.go('editing', {heard: ''});
+    this._voice.start();
+  },
   stopRecording() {
-    if (this.data.phase !== 'recording') return;
+    if (!this.listening()) return;
     // Released before the microphone actually opened: nothing to send.
     if (!this._voiceStarted) { this.abortRecording(); return; }
     this._stopping = true;
@@ -165,7 +190,31 @@ export default {
   abortRecording() {
     this._note = null; this._failed = null; this._fallback = false; this._voiceStarted = false;
     this._voice.abort();
-    this.go('idle');
+    this.go(this._editing ? 'draft' : 'idle');
+  },
+  async reviseText(text) {
+    if (UNDO.test(text.replace(/[\s，。,.!！]/g, ''))) { this.undoEdit(); return; }
+    const gen = ++this._gen, id = this._draftId;
+    this.go('revising', {heard: text.slice(-60)});
+    try {
+      const d = await this._api.revise(id, text);
+      if (gen !== this._gen) return;
+      this._history.push({id, subject: this.data.subject, body: this.data.body});
+      this._draftId = d.draft_id;
+      this.go('draft', {subject: d.subject, body: d.body});
+      trace('draft.revised');
+    } catch (error) {
+      if (gen !== this._gen) return;
+      if (error.code === 'draft_not_found') { this._draftId = null; this.fail(error.message); return; }
+      this.go('draft', {notice: error.message});
+    }
+  },
+  undoEdit() {
+    const last = this._history.pop();
+    if (!last) { this.go('draft', {notice: '已经是最早的版本'}); return; }
+    this._draftId = last.id;
+    this.go('draft', {subject: last.subject, body: last.body});
+    trace('draft.undo');
   },
 
   // ---- what was said: an address-book command or an email --------------------
@@ -275,6 +324,9 @@ export default {
       const d = await call();
       if (gen !== this._gen || !this._active) return;
       this._draftId = d.draft_id;
+      this._history = [];
+      const demoEdit = this._demoEdit; this._demoEdit = null;
+      if (demoEdit) setTimeout(() => this.reviseText(demoEdit), 1500);
       this.go('draft', {contact: d.contact, initial: String(d.contact || '?').slice(0, 1), toEmail: d.to_email, subject: d.subject, body: d.body,
         transcript: d.transcript, scrollTop: 0});
       trace('draft.ready');
@@ -322,6 +374,8 @@ export default {
         return;
       }
       this._draftId = null;
+      const older = this._history.map((h) => h.id); this._history = [];
+      older.forEach((old) => this._api.cancel(old).catch(() => {}));
       this.go('sent', {message: sentMessage(result, draft)});
       trace('mail.sent', {dryRun: result.dry_run});
     } catch (error) {
@@ -354,8 +408,9 @@ export default {
     this.showPicker(text);
   },
   dropDraft() {
-    const id = this._draftId; this._draftId = null;
-    if (id) this._api.cancel(id).catch(() => {});
+    const ids = [this._draftId, ...(this._history || []).map((h) => h.id)].filter(Boolean);
+    this._draftId = null; this._history = [];
+    ids.forEach((id) => this._api.cancel(id).catch(() => {}));
   },
   cancelDraft() { this.dropDraft(); this._gen++; this.go('idle', {message: ''}); },
 
@@ -369,6 +424,7 @@ export default {
     else if (id === 'new') this.go('idle', {message: ''});
     else if (id === 'change') this.changeRecipient();
     else if (id === 'hold') this.holdSend();
+    else if (id === 'edit') this.startEdit();
     else if (id === 'people') this.openPeople();
     else if (id === 'save') this.saveContact();
     else if (id.startsWith('pick:') && this.data.phase === 'pick' && this._pickText) this.draftText(this._pickText, id.slice(5));
@@ -388,7 +444,7 @@ export default {
   },
   onKeyUp(event) {
     if (event.code === 'Backspace') {
-      if (this.data.phase === 'recording') { this.abortRecording(); event.preventDefault?.(); }
+      if (this.listening()) { this.abortRecording(); event.preventDefault?.(); }
       else if (this.data.phase === 'countdown') { this.holdSend(); event.preventDefault?.(); }
       else if (this.data.phase === 'people' || this.data.phase === 'contact') { this._gen++; this.go('idle'); event.preventDefault?.(); }
       else if (this.data.phase === 'draft' || this.data.phase === 'pick') { this.cancelDraft(); event.preventDefault?.(); }
@@ -397,7 +453,9 @@ export default {
     if (event.code === 'ArrowUp' || event.code === 'ArrowDown') {
       event.preventDefault?.();
       const step = event.code === 'ArrowDown' ? 1 : -1;
-      if (this.data.actions.length > 1) this.setData({focus: moveFocus(this.data.focus, this.data.actions.length, step)});
+      const reading = this.data.phase === 'editing' || this.data.phase === 'revising';
+      if (reading) this.setData({scrollTop: Math.max(0, this.data.scrollTop + step * 80)});
+      else if (this.data.actions.length > 1) this.setData({focus: moveFocus(this.data.focus, this.data.actions.length, step)});
       else if (this.data.phase === 'draft' || this.data.phase === 'sent') this.setData({scrollTop: Math.max(0, this.data.scrollTop + step * 80)});
       return;
     }
