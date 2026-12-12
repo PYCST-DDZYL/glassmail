@@ -2,10 +2,14 @@ import wx from 'wx';
 import {createVoiceInput} from '../../lib/voice-input.js';
 import {createNativeAsr} from '../../lib/native-asr.js';
 import {readConfig, createApi} from '../../lib/api.js';
-import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions} from '../../lib/flow.js';
+import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS} from '../../lib/flow.js';
+import {parseContactCommand} from '../../lib/contacts.js';
+import {encodeQr} from '../../lib/qr.js';
 
 // Which of the three header steps (说 / 看 / 发) is lit.
-const STEP = {idle: 1, recording: 1, working: 2, pick: 2, draft: 2, sending: 3, sent: 3};
+const STEP = {idle: 1, recording: 1, working: 2, pick: 2, draft: 2, countdown: 3, sending: 3, sent: 3};
+const QR_PX = 164;      // canvas size on the 联系人 screen
+const POLL_MS = 2000;   // how often the 联系人 screen checks for contacts added from the phone
 
 const PREVIEW = {
   recording: ['recording', {level: 70, heard: '给我自己发邮件，说明天下午三点开会'}],
@@ -13,6 +17,10 @@ const PREVIEW = {
   pick: ['pick', {heard: '发邮件说明天下午三点开会', actions: pickActions(['我自己', '同事'])}],
   draft: ['draft', {contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会', body: '明天下午三点有个会议，记得带上电脑。'}],
   sent: ['sent', {message: '已发给 我自己'}],
+  countdown: ['countdown', {count: 5, contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会'}],
+  people: ['people', {phoneUrl: 'http://192.168.1.23:8788/m', pin: '123456', people: [{name: '我自己', email: 'me@example.com', initial: '我'}, {name: '张三', email: '12345678@qq.com', initial: '张'}], total: 2, last: {action: 'add', name: '张三', email: '12345678@qq.com'}}],
+  contact: ['contact', {newAction: 'add', newName: '张三', newEmail: '12345678@qq.com', initial: '张', heard: '添加联系人，张三，QQ 号 12345678'}],
+  done: ['done', {message: '已保存 张三'}],
   error: ['error', {message: '连不上 AI 服务，检查眼镜网络', heard: '测试一下这个能不能成功发送邮件'}],
 };
 
@@ -23,6 +31,8 @@ export default {
   data: {
     phase: 'idle', step: 1, status: '就绪', mode: '',
     actions: [], focus: 0, level: 0, scrollTop: 0, heard: '', engine: '',
+    count: 0, pickHint: '', phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '',
+    newAction: '', newName: '', newEmail: '', saving: false,
     contact: '', initial: '', toEmail: '', subject: '', body: '', transcript: '', message: '',
   },
 
@@ -41,8 +51,13 @@ export default {
     trace('loaded', {configured: !!this._config});
     this.checkServer();
     // Design check only: `preview` shows one screen with sample text (no server calls).
-    if (typeof params.preview === 'string' && PREVIEW[params.preview]) { this._gen++; this.go(...PREVIEW[params.preview]); return; }
-    if (typeof params.demoText === 'string' && params.demoText.trim()) this.draftText(params.demoText.trim().slice(0, 500));
+    if (typeof params.preview === 'string' && PREVIEW[params.preview]) {
+      this._gen++; this.go(...PREVIEW[params.preview]);
+      if (params.preview === 'people') setTimeout(() => this.drawQr('http://192.168.1.23:8788/m?pin=123456'), 100);
+      if (params.preview === 'contact') this.setData({actions: [{id: 'save', label: '保存'}, {id: 'new', label: '取消'}]});
+      return;
+    }
+    if (typeof params.demoText === 'string' && params.demoText.trim()) this.handleText(params.demoText.trim().slice(0, 500));
   },
   onShow() {
     this._active = true;
@@ -55,6 +70,9 @@ export default {
     this._active = false;
     // A send can complete while this page is hidden and shown again later.
     if (this.data.phase !== 'sending') this._gen++;
+    clear(this._tick); clear(this._poll);
+    // Never let a send go out while the page is not on screen.
+    if (this.data.phase === 'countdown') this.go('draft');
     this._voice?.abort();
     this._other()?.abort();
     if (this.data.phase === 'recording' || this.data.phase === 'working') this.go('idle');
@@ -117,7 +135,7 @@ export default {
           return;
         }
         const failed = this._failed; this._failed = null;
-        if (note && note.text) this.draftText(note.text);
+        if (note && note.text) this.handleText(note.text);
         else if (note && note.pcm_base64) this.draftVoice(note);
         else if (failed) this.fail(failed);
         else if (this.data.phase === 'recording') {
@@ -150,6 +168,103 @@ export default {
     this.go('idle');
   },
 
+  // ---- what was said: an address-book command or an email --------------------
+  async handleText(text) {
+    const cmd = parseContactCommand(text);
+    if (!cmd) { await this.draftText(text); return; }
+    trace('contact.command', {action: cmd.action, ok: !cmd.problem});
+    if (cmd.problem) { this.fail(cmd.problem, text.slice(-80)); return; }
+    if (cmd.action === 'add') {
+      this.showContact('add', cmd.name, cmd.email, text);
+      return;
+    }
+    const gen = ++this._gen;
+    try {
+      const {entries} = await this._api.contacts();
+      if (gen !== this._gen || !this._active) return;
+      const found = (entries || []).find((e) => e.name === cmd.name);
+      if (!found) { this.fail('通讯录里没有「' + cmd.name + '」', text.slice(-80)); return; }
+      this.showContact('remove', found.name, found.email, text);
+    } catch (error) {
+      if (gen === this._gen && this._active) this.fail(error.message, text.slice(-80));
+    }
+  },
+  showContact(action, name, email, heard) {
+    this.go('contact', {newAction: action, newName: name, newEmail: email, initial: name.slice(0, 1),
+      heard: heard.slice(-80), saving: false,
+      actions: [{id: 'save', label: action === 'add' ? '保存' : '删除'}, {id: 'new', label: '取消'}]});
+  },
+  async saveContact() {
+    if (this.data.phase !== 'contact' || this.data.saving) return;
+    const {newAction: action, newName: name, newEmail: email} = this.data;
+    const gen = ++this._gen;
+    this.setData({saving: true});
+    try {
+      if (action === 'add') await this._api.addContact(name, email);
+      else await this._api.removeContact(name);
+      if (gen !== this._gen) return;
+      this.go('done', {message: (action === 'add' ? '已保存 ' : '已删除 ') + name, saving: false});
+      trace('contact.saved', {action});
+    } catch (error) {
+      if (gen === this._gen) this.fail(error.message);
+    }
+  },
+
+  // ---- 联系人 screen: QR code for the phone page + list that updates live ------
+  async openPeople() {
+    const gen = ++this._gen;
+    this.go('people', {phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '正在读取…'});
+    try {
+      const phone = await this._api.phone();
+      if (gen !== this._gen || this.data.phase !== 'people') return;
+      this.setData({phoneUrl: phone.url || '', pin: phone.pin || '',
+        peopleNote: phone.url ? '' : '眼镜没连 Wi-Fi：连上 Wi-Fi 或手机热点后才能用手机添加'});
+      if (phone.link) setTimeout(() => { if (gen === this._gen) this.drawQr(phone.link); }, 60);
+    } catch (error) {
+      if (gen === this._gen) this.setData({peopleNote: error.message});
+    }
+    this._seenRev = null;
+    this.refreshPeople(gen);
+  },
+  async refreshPeople(gen) {
+    if (gen !== this._gen || this.data.phase !== 'people' || !this._active) return;
+    try {
+      const r = await this._api.contacts();
+      if (gen !== this._gen || this.data.phase !== 'people') return;
+      const entries = Array.isArray(r.entries) ? r.entries : [];
+      const patch = {total: entries.length,
+        people: entries.slice(0, 4).map((e) => ({name: e.name, email: e.email, initial: String(e.name).slice(0, 1)}))};
+      // Show what the phone just added or removed, so the wearer sees it arrive.
+      if (this._seenRev !== null && r.rev !== this._seenRev && r.last && r.last.name) patch.last = r.last;
+      this._seenRev = r.rev;
+      this.setData(patch);
+    } catch (_) { /* keep the screen; try again */ }
+    clear(this._poll);
+    this._poll = setTimeout(() => this.refreshPeople(gen), POLL_MS);
+  },
+  drawQr(link) {
+    try {
+      const m = encodeQr(link);
+      const ctx = wx.createCanvasContext('qr');
+      if (!ctx) return;
+      const quiet = 2, n = m.length + quiet * 2, scale = Math.floor(QR_PX / n), off = Math.floor((QR_PX - scale * n) / 2);
+      const img = ctx.createImageData(QR_PX, QR_PX);
+      const px = img.data;
+      for (let i = 0; i < px.length; i += 4) { px[i] = px[i + 1] = px[i + 2] = 255; px[i + 3] = 255; }
+      for (let y = 0; y < m.length; y++) for (let x = 0; x < m.length; x++) {
+        if (!m[y][x]) continue;
+        for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
+          const k = ((off + (y + quiet) * scale + dy) * QR_PX + off + (x + quiet) * scale + dx) * 4;
+          px[k] = px[k + 1] = px[k + 2] = 0;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      trace('qr.drawn', {modules: m.length});
+    } catch (error) {
+      trace('qr.failed', {error: String(error && error.message)});
+    }
+  },
+
   // ---- drafting and sending ---------------------------------------------
   async draftVoice(note) { await this.makeDraft(() => this._api.draftFromVoice(note.pcm_base64)); },
   async draftText(text, contact) { await this.makeDraft(() => this._api.draftFromText(text, contact), text); },
@@ -166,13 +281,35 @@ export default {
     } catch (error) {
       if (gen !== this._gen || !this._active) return;
       // Recipient not said / not recognised: let the user pick one instead of starting over.
-      if (error.code === 'no_contact' && heard) { await this.showPicker(heard); return; }
+      if (error.code === 'no_contact' && heard) { await this.showPicker(heard, error.suggest || ''); return; }
       // Show what the glasses heard, so a cut-off sentence or a misheard name is obvious.
       this.fail(error.message, heard.slice(-80));
     }
   },
-  async send() {
+  // 发送 starts a 5-second countdown; a tap or back in that time cancels it.
+  send() {
     if (this.data.phase !== 'draft' || !this._draftId) return;
+    const gen = ++this._gen;
+    this.go('countdown', {count: COUNTDOWN_SECONDS});
+    trace('send.countdown');
+    const tick = () => {
+      if (gen !== this._gen || this.data.phase !== 'countdown') return;
+      const left = this.data.count - 1;
+      if (left <= 0) { this.sendNow(); return; }
+      this.setData({count: left});
+      this._tick = setTimeout(tick, 1000);
+    };
+    clear(this._tick);
+    this._tick = setTimeout(tick, 1000);
+  },
+  holdSend() {
+    if (this.data.phase !== 'countdown') return;
+    this._gen++; clear(this._tick);
+    this.go('draft');
+    trace('send.held');
+  },
+  async sendNow() {
+    if (this.data.phase !== 'countdown' || !this._draftId) return;
     const id = this._draftId, gen = ++this._gen;
     const draft = {contact: this.data.contact};
     this.go('sending');
@@ -194,14 +331,17 @@ export default {
       this.fail(unconfirmed ? '发送结果未确认，请先查看发件记录，再决定是否重发' : error.message);
     }
   },
-  async showPicker(text) {
+  async showPicker(text, suggest = '') {
     const gen = ++this._gen;
     this._pickText = text;
     try {
-      const {contacts} = await this._api.contacts();
+      const {contacts, entries} = await this._api.contacts();
       if (gen !== this._gen || !this._active) return;
-      if (!Array.isArray(contacts) || !contacts.length) { this.fail('通讯录是空的，先加联系人', text); return; }
-      this.go('pick', {actions: pickActions(contacts.map(String)), heard: text.slice(-80), message: ''});
+      const list = Array.isArray(entries) && entries.length ? entries : (Array.isArray(contacts) ? contacts.map(String) : []);
+      if (!list.length) { this.fail('通讯录是空的，先加联系人', text); return; }
+      const known = suggest && list.some((c) => (typeof c === 'string' ? c : c.name) === suggest);
+      this.go('pick', {actions: pickActions(list, known ? suggest : ''), heard: text.slice(-80), message: '',
+        pickHint: known ? '没听准，是发给「' + suggest + '」吗？' : ''});
       trace('pick.show', {count: contacts.length});
     } catch (error) {
       if (gen === this._gen && this._active) this.fail(error.message, text.slice(-80));
@@ -228,6 +368,9 @@ export default {
     else if (id === 'abort') this.abortRecording();
     else if (id === 'new') this.go('idle', {message: ''});
     else if (id === 'change') this.changeRecipient();
+    else if (id === 'hold') this.holdSend();
+    else if (id === 'people') this.openPeople();
+    else if (id === 'save') this.saveContact();
     else if (id.startsWith('pick:') && this.data.phase === 'pick' && this._pickText) this.draftText(this._pickText, id.slice(5));
   },
   activate() { const a = this.data.actions[this.data.focus]; if (a) this.runAction(a.id); },
@@ -246,6 +389,8 @@ export default {
   onKeyUp(event) {
     if (event.code === 'Backspace') {
       if (this.data.phase === 'recording') { this.abortRecording(); event.preventDefault?.(); }
+      else if (this.data.phase === 'countdown') { this.holdSend(); event.preventDefault?.(); }
+      else if (this.data.phase === 'people' || this.data.phase === 'contact') { this._gen++; this.go('idle'); event.preventDefault?.(); }
       else if (this.data.phase === 'draft' || this.data.phase === 'pick') { this.cancelDraft(); event.preventDefault?.(); }
       return;
     }

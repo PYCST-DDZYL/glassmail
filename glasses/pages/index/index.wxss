@@ -74,3 +74,27 @@
 .pick-list {height:196px;width:456px;margin-top:4px;}
 .pick-item {height:38px;margin-top:6px;padding:0 16px;box-sizing:border-box;display:flex;align-items:center;border:1px solid #6a6a6a;border-radius:10px;font-size:18px;color:#cfcfcf;background-color:var(--color-background);}
 .pick-item.focused {border:2px solid #ffffff;background-color:#ffffff;color:#000000;font-weight:700;}
+
+/* countdown */
+.count-ring {width:80px;height:80px;border-radius:40px;border:4px solid #ffffff;box-sizing:border-box;display:flex;align-items:center;justify-content:center;}
+.count-num {font-size:40px;line-height:46px;font-weight:800;}
+.card-wide {width:400px;margin-top:10px;margin-bottom:4px;text-align:left;}
+
+/* contacts screen */
+.people {height:252px;display:flex;flex-direction:row;align-items:flex-start;}
+.qr-box {width:176px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;}
+.qr {width:164px;height:164px;border-radius:8px;}
+.qr-cap {margin-top:6px;font-size:14px;line-height:20px;font-weight:600;}
+.people-side {flex:1;margin-left:14px;display:flex;flex-direction:column;}
+.hint-left {font-size:14px;line-height:20px;color:#bdbdbd;word-break:break-all;}
+.small-label {display:block;margin-top:6px;font-size:12px;line-height:16px;color:#8a8a8a;}
+.url {display:block;font-size:15px;line-height:21px;font-weight:600;word-break:break-all;}
+.pin {display:block;font-size:15px;line-height:21px;}
+.fresh {margin-top:8px;display:flex;flex-direction:row;align-items:center;padding:4px 8px;border-radius:8px;background-color:#ffffff;}
+.fresh-tag {font-size:12px;line-height:18px;color:#000000;margin-right:6px;}
+.fresh-name {font-size:15px;line-height:20px;font-weight:700;color:#000000;}
+.mini {margin-top:5px;display:flex;flex-direction:row;align-items:center;}
+.mini-av {width:22px;height:22px;border-radius:11px;background-color:#ffffff;display:flex;align-items:center;justify-content:center;margin-right:8px;}
+.mini-av-text {font-size:12px;line-height:16px;font-weight:700;color:#000000;}
+.mini-name {font-size:15px;line-height:20px;}
+.pick-hint {display:block;font-size:15px;line-height:22px;font-weight:600;}

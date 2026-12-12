@@ -19,7 +19,9 @@ import java.util.Map;
 final class Drafter {
     static class DraftError extends Exception {
         final boolean noContact;
-        DraftError(String message, boolean noContact) { super(message); this.noContact = noContact; }
+        final String suggest;
+        DraftError(String message, boolean noContact) { this(message, noContact, null); }
+        DraftError(String message, boolean noContact, String suggest) { super(message); this.noContact = noContact; this.suggest = suggest; }
     }
 
     static final String SYSTEM_PROMPT = "你把用户对着眼镜说的一句话整理成一封要发出去的邮件。\n"
@@ -58,7 +60,14 @@ final class Drafter {
             req.remove("response_format"); // not every model supports JSON mode
             reply = chat(store, req);
         }
-        return normalize(extractJson(messageText(reply)), names, contacts, picked);
+        JSONObject r = normalize(extractJson(messageText(reply)), names, contacts, picked);
+        String chosen = r.getString("contact");
+        // Never send on a guess: the person must be named in what was said. The AI may map a
+        // misheard name (张珊) onto a contact (张三); then the user confirms from the list instead.
+        if (picked == null && !mentions(text, chosen, contacts.get(chosen), store.get("smtp_user"))) {
+            throw new DraftError("没听准收件人，请确认发给谁", true, chosen);
+        }
+        return r;
     }
 
     /** One tiny request to check the key, address and model during setup. */
@@ -183,6 +192,18 @@ final class Drafter {
         int count = 0;
         for (String n : names) if (value.contains(n)) { inside = n; count++; }
         return count == 1 ? inside : null;
+    }
+
+    /** True when the spoken text names this contact (or says 自己 for the user's own address). */
+    static boolean mentions(String text, String name, String mail, String self) {
+        String t = squash(text), n = squash(name);
+        if (!n.isEmpty() && t.contains(n)) return true;
+        if (mail != null && !mail.isEmpty() && t.contains(squash(mail))) return true;
+        return mail != null && mail.equalsIgnoreCase(self) && t.contains("自己");
+    }
+
+    private static String squash(String s) {
+        return s == null ? "" : s.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{P}·・]", "");
     }
 
     static JSONObject normalize(JSONObject r, List<String> names, Map<String, String> contacts, String fixed) throws Exception {

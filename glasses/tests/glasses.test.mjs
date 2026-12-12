@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {readConfig, createApi, CONFIG_KEY} from '../lib/api.js';
-import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions} from '../lib/flow.js';
+import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS} from '../lib/flow.js';
+import {parseContactCommand, spokenEmail} from '../lib/contacts.js';
+import {encodeQr} from '../lib/qr.js';
 import {createNativeAsr, readResults} from '../lib/native-asr.js';
 
 const TOKEN = 'gm_' + 'a'.repeat(43);
@@ -50,7 +52,7 @@ test('flow: actions, recording permission and focus wrap', () => {
   assert.equal(actionsFor('working').length, 0);
   assert.equal(statusFor('sending'), '正在发送');
   for (const p of ['working', 'sending', 'recording']) assert.equal(canRecord(p), false);
-  assert.deepEqual(actionsFor('idle').map((a) => a.id), ['talk']);
+  assert.deepEqual(actionsFor('idle').map((a) => a.id), ['talk', 'people']);
   assert.equal(canRecord('draft'), true);
   assert.equal(moveFocus(0, 3, -1), 2);
   assert.equal(sentMessage({dry_run: true}, {contact: '张三'}), '演示邮件已保存');
@@ -77,7 +79,8 @@ test('send completion updates a hidden page and an unclear result does not claim
       ? new Promise((resolve) => { complete = resolve; }) : base(url, opts)});
     p.onLoad({});
     await p.draftText('给张三发邮件');
-    const sending = p.send();
+    p.send();
+    const sending = p.sendNow();
     p.onHide();
     complete(response(200, payload));
     await sending;
@@ -168,7 +171,7 @@ function page({fetchImpl, Recognizer = null, config = {}}) {
   const sandbox = {
     wx: storage({[CONFIG_KEY]: {server: 'http://s', token: TOKEN, ...config}}), fetch: fetchImpl, console: {log() {}},
     createVoiceInput: () => voice,
-    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions,
+    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS, parseContactCommand, encodeQr,
     setTimeout(fn) { const id = ++next; timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); }, Date,
   };
   vm.runInNewContext(source, sandbox);
@@ -204,8 +207,11 @@ test('tap to talk, tap to finish -> draft -> tap sends exactly once', async () =
   p._voice.onrecorded({pcm_base64: 'AAAA', duration: 1}); p._voice.onend(); await flush();
   assert.equal(p.data.phase, 'draft');
   assert.equal(p.data.actions[p.data.focus].id, 'send');
-  key(p, 'onKeyDown', 'Enter'); key(p, 'onKeyUp', 'Enter');
-  key(p, 'onKeyDown', 'Enter'); key(p, 'onKeyUp', 'Enter');  // double tap while sending
+  tap(p);
+  assert.equal(p.data.phase, 'countdown'); assert.equal(p.data.count, 5);
+  assert.equal(log.filter((x) => x === '/api/send').length, 0);  // nothing sent during the countdown
+  for (let i = 0; i < 5; i++) p.fire();
+  tap(p);  // a late tap while sending does nothing
   await flush();
   assert.equal(p.data.phase, 'sent');
   assert.equal(p.data.message, '演示邮件已保存');
@@ -336,4 +342,104 @@ test('glasses recognizer that never starts falls back to server recording', asyn
   asr.start();
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(seen[0].early, true); assert.equal(seen.at(-1), 'end'); assert.equal(Rec.last.aborted, true);
+});
+
+// ---- contacts, recipient safety, countdown --------------------------------------
+test('voice address-book commands are parsed on the glasses', () => {
+  assert.deepEqual(parseContactCommand('添加联系人，张三，QQ号一二三四五六七八'), {action: 'add', name: '张三', email: '12345678@qq.com'});
+  assert.deepEqual(parseContactCommand('帮我添加一个联系人王五，他的QQ号码是987654321'), {action: 'add', name: '王五', email: '987654321@qq.com'});
+  assert.deepEqual(parseContactCommand('添加联系人李四，邮箱 lisi 艾特 163 点 com'), {action: 'add', name: '李四', email: 'lisi@163.com'});
+  assert.deepEqual(parseContactCommand('删除联系人张三。'), {action: 'remove', name: '张三'});
+  assert.deepEqual(parseContactCommand('把老王从通讯录里删掉'), {action: 'remove', name: '老王'});
+  assert.equal(parseContactCommand('给张三发邮件，说把李四加到联系人'), null);
+  assert.equal(parseContactCommand('给张三发邮件，说明天开会'), null);
+  assert.ok(parseContactCommand('新增联系人我妈').problem);
+  assert.ok(parseContactCommand('添加联系人').problem);
+  assert.equal(spokenEmail('Wang 点 Li at gmail 点 com'), 'wang.li@gmail.com');
+});
+
+test('QR encoder: right size for a local address, finder patterns in the corners', () => {
+  const m = encodeQr('http://192.168.43.201:8788/m?pin=000123');
+  assert.equal(m.length, 29);
+  for (const [x, y] of [[0, 0], [22, 0], [0, 22]]) {
+    assert.equal(m[y][x], true); assert.equal(m[y + 1][x + 1], false); assert.equal(m[y + 3][x + 3], true);
+  }
+  assert.throws(() => encodeQr('x'.repeat(200)));
+});
+
+test('picker puts the suggested person first and shows mail domains', () => {
+  const list = [{name: '张三', email: 'a@qq.com'}, {name: '张珊', email: 'b@163.com'}];
+  assert.deepEqual(pickActions(list, '张珊').map((a) => a.label), ['张珊 · 163.com', '张三 · qq.com', '重说', '取消']);
+  assert.deepEqual(pickActions(list, 'nobody').map((a) => a.id).slice(0, 2), ['pick:张三', 'pick:张珊']);
+});
+
+test('recipient not clearly named -> asks, with the guess first', async () => {
+  const p = page({fetchImpl: async (url) => {
+    if (url.endsWith('/api/contacts')) return response(200, {contacts: ['张三', '张珊'], entries: [{name: '张三', email: 'a@qq.com'}, {name: '张珊', email: 'b@163.com'}]});
+    if (url.endsWith('/api/draft')) return response(422, {error: 'no_contact', message: '没听准收件人，请确认发给谁', suggest: '张珊'});
+    return response(200, {ok: true});
+  }});
+  p.onLoad({}); await flush();
+  await p.draftText('给张姗发邮件说你好'); await flush();
+  assert.equal(p.data.phase, 'pick');
+  assert.equal(p.data.actions[0].id, 'pick:张珊');
+  assert.match(p.data.pickHint, /张珊/);
+});
+
+test('send countdown: back or hiding the page cancels, nothing is sent', async () => {
+  const log = []; const p = page({fetchImpl: server(log)});
+  p.onLoad({}); await flush();
+  await p.draftText('给张三发邮件'); await flush();
+  tap(p);
+  assert.equal(p.data.phase, 'countdown');
+  p.fire(); assert.equal(p.data.count, 4);
+  key(p, 'onKeyUp', 'Backspace');
+  assert.equal(p.data.phase, 'draft');
+  p.fire(); p.fire(); p.fire(); p.fire(); await flush();
+  assert.equal(p.data.phase, 'draft');
+  tap(p); assert.equal(p.data.phase, 'countdown');
+  tap(p); assert.equal(p.data.phase, 'draft');   // a tap during the countdown is 取消发送
+  tap(p); p.onHide(); assert.equal(p.data.phase, 'draft');
+  for (let i = 0; i < 6; i++) p.fire();
+  await flush();
+  assert.equal(log.filter((x) => x === '/api/send').length, 0);
+});
+
+test('voice: add a contact -> confirm screen -> saved; remove checks the name exists', async () => {
+  const calls = [];
+  const p = page({fetchImpl: async (url, opts) => {
+    calls.push([url.replace('http://s', ''), opts.body && JSON.parse(opts.body)]);
+    if (url.endsWith('/api/contacts')) return response(200, {contacts: ['张三'], entries: [{name: '张三', email: 'a@qq.com'}], rev: 1});
+    return response(200, {ok: true, contacts: [], entries: []});
+  }});
+  p.onLoad({}); await flush();
+  await p.handleText('添加联系人，李四，QQ号 87654321');
+  assert.equal(p.data.phase, 'contact');
+  assert.equal(p.data.newEmail, '87654321@qq.com');
+  assert.equal(calls.filter((c) => c[0] === '/api/contacts/add').length, 0);  // nothing saved before confirming
+  tap(p); await flush(); await flush();
+  assert.deepEqual(calls.find((c) => c[0] === '/api/contacts/add')[1], {name: '李四', email: '87654321@qq.com'});
+  assert.equal(p.data.phase, 'done'); assert.equal(p.data.message, '已保存 李四');
+  await p.handleText('删除联系人王五'); await flush();
+  assert.equal(p.data.phase, 'error'); assert.match(p.data.message, /没有「王五」/);
+  await p.handleText('删除联系人张三'); await flush();
+  assert.equal(p.data.phase, 'contact'); assert.equal(p.data.actions[0].label, '删除');
+});
+
+test('联系人 screen shows the phone address and what the phone just added', async () => {
+  let rev = 1; const entries = [{name: '我自己', email: 'me@example.com'}];
+  const p = page({fetchImpl: async (url) => {
+    if (url.endsWith('/api/phone')) return response(200, {url: 'http://10.0.0.2:8788/m', pin: '123456', link: 'http://10.0.0.2:8788/m?pin=123456'});
+    if (url.endsWith('/api/contacts')) return response(200, {contacts: entries.map((e) => e.name), entries, rev, last: {action: 'add', name: entries.at(-1).name}});
+    return response(200, {ok: true});
+  }});
+  p.onLoad({}); await flush();
+  p.runAction('people'); await flush(); await flush();
+  assert.equal(p.data.phase, 'people');
+  assert.equal(p.data.pin, '123456'); assert.equal(p.data.total, 1); assert.equal(p.data.last, null);
+  entries.push({name: '张三', email: 'a@qq.com'}); rev = 2;
+  p.fire(); await flush(); await flush();
+  assert.equal(p.data.total, 2); assert.equal(p.data.last.name, '张三');
+  key(p, 'onKeyUp', 'Backspace');
+  assert.equal(p.data.phase, 'idle');
 });

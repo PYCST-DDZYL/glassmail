@@ -57,10 +57,64 @@
 
     <view ink:if="{{phase === 'pick'}}" class="pick">
       <text class="pick-title">{{status}}</text>
+      <text ink:if="{{pickHint}}" class="pick-hint">{{pickHint}}</text>
       <text ink:if="{{heard}}" class="pick-heard">听到：{{heard}}</text>
       <scroll-view class="pick-list" scroll-y="{{true}}" scroll-top="{{focus > 3 ? (focus - 3) * 44 : 0}}">
         <button ink:for="{{actions}}" ink:key="id" class="pick-item {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
       </scroll-view>
+    </view>
+
+    <view ink:if="{{phase === 'countdown'}}" class="center">
+      <view class="count-ring"><text class="count-num">{{count}}</text></view>
+      <text class="hint">秒后发出</text>
+      <view class="card card-wide">
+        <view class="avatar"><text class="avatar-text">{{initial}}</text></view>
+        <view class="who">
+          <text class="to-name">{{contact}}</text>
+          <text class="to-mail">{{toEmail}}</text>
+        </view>
+      </view>
+      <text class="hint">发错了？单击或返回，马上取消</text>
+    </view>
+
+    <view ink:if="{{phase === 'people'}}" class="people">
+      <view class="qr-box">
+        <canvas id="qr" width="164" height="164" class="qr"></canvas>
+        <text class="qr-cap">手机扫码添加</text>
+      </view>
+      <view class="people-side">
+        <text ink:if="{{peopleNote}}" class="hint-left">{{peopleNote}}</text>
+        <text ink:if="{{phoneUrl}}" class="small-label">扫不了就在手机浏览器打开</text>
+        <text ink:if="{{phoneUrl}}" class="url">{{phoneUrl}}</text>
+        <text ink:if="{{pin}}" class="pin">密码 {{pin}}</text>
+        <view ink:if="{{last}}" class="fresh">
+          <text class="fresh-tag">{{last.action === 'remove' ? '刚删除' : '刚添加'}}</text>
+          <text class="fresh-name">{{last.name}}</text>
+        </view>
+        <text class="small-label">通讯录 {{total}} 人</text>
+        <view ink:for="{{people}}" ink:key="name" class="mini">
+          <view class="mini-av"><text class="mini-av-text">{{item.initial}}</text></view>
+          <text class="mini-name">{{item.name}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view ink:if="{{phase === 'contact'}}" class="center">
+      <text class="tag">{{newAction === 'add' ? '添加联系人' : '删除联系人'}}</text>
+      <view class="card card-wide">
+        <view class="avatar"><text class="avatar-text">{{initial}}</text></view>
+        <view class="who">
+          <text class="to-name">{{newName}}</text>
+          <text class="to-mail">{{newEmail}}</text>
+        </view>
+      </view>
+      <text ink:if="{{saving}}" class="hint">正在保存…</text>
+      <text ink:if="{{!saving}}" class="hint">名字和邮箱对就单击确认，不对就取消或重说</text>
+    </view>
+
+    <view ink:if="{{phase === 'done'}}" class="center">
+      <view class="halo"><view class="orb"><view class="check"></view></view></view>
+      <text class="lead">{{message}}</text>
     </view>
 
     <view ink:if="{{phase === 'sent'}}" class="center">

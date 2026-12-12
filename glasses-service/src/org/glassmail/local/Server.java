@@ -51,8 +51,9 @@ final class Server {
     }
 
     private static final class HttpError extends Exception {
-        final int status; final String code;
-        HttpError(int status, String code, String message) { super(message); this.status = status; this.code = code; }
+        final int status; final String code, suggest;
+        HttpError(int status, String code, String message) { this(status, code, message, null); }
+        HttpError(int status, String code, String message, String suggest) { super(message); this.status = status; this.code = code; this.suggest = suggest; }
     }
 
     Server(Context context) { store = Store.get(context); }
@@ -99,8 +100,9 @@ final class Server {
             if (length < 0 || length > 1_000_000) { json(out, 400, err("bad_length", "请求太大或格式不对")); return; }
             byte[] body = readBody(in, length);
             String path = target.contains("?") ? target.substring(0, target.indexOf('?')) : target;
+            String query = target.contains("?") ? target.substring(target.indexOf('?') + 1) : "";
             boolean remote = !s.getInetAddress().isLoopbackAddress();
-            route(out, method, path, headers, body, remote);
+            route(out, method, path, query, headers, body, remote);
         } catch (Exception e) {
             Log.w(TAG, "request failed: " + e.getClass().getSimpleName());
         }
@@ -153,10 +155,10 @@ final class Server {
     }
 
     // ---- routes -----------------------------------------------------------------
-    private void route(OutputStream out, String method, String path, Map<String, String> headers, byte[] body, boolean remote) throws java.io.IOException {
+    private void route(OutputStream out, String method, String path, String query, Map<String, String> headers, byte[] body, boolean remote) throws java.io.IOException {
         try {
             if (method.equals("OPTIONS")) { send(out, 204, "text/plain", new byte[0]); return; }
-            if (path.equals("/m") || path.equals("/m/")) { phonePage(out, method, body); return; }
+            if (path.equals("/m") || path.equals("/m/")) { phonePage(out, method, query, body); return; }
             if (path.equals("/setup")) {
                 if (remote) throw new HttpError(403, "forbidden", "只能在电脑上通过 USB 设置");
                 json(out, 200, setup(parse(body)));
@@ -175,18 +177,35 @@ final class Server {
                 return;
             }
             if (method.equals("GET") && path.equals("/api/contacts")) {
-                json(out, 200, new JSONObject().put("contacts", new JSONArray(store.names())));
+                json(out, 200, contactsJson());
                 return;
             }
             if (method.equals("GET") && path.equals("/api/phone")) {
                 String ip = wifiAddress();
-                json(out, 200, new JSONObject().put("url", ip == null ? "" : "http://" + ip + ":" + PORT + "/m").put("pin", store.phonePin()));
+                String url = ip == null ? "" : "http://" + ip + ":" + PORT + "/m";
+                String pin = store.phonePin();
+                json(out, 200, new JSONObject().put("url", url).put("pin", pin).put("link", url.isEmpty() ? "" : url + "?pin=" + pin));
                 return;
             }
             if (!method.equals("POST")) throw new HttpError(405, "method", "方法不对");
             JSONObject data = parse(body);
             if (path.equals("/api/draft")) { json(out, 200, draft(data)); return; }
             if (path.equals("/api/send")) { json(out, 200, sendDraft(data)); return; }
+            if (path.equals("/api/contacts/add")) {
+                try {
+                    store.putContact(data.optString("name"), data.optString("email"));
+                } catch (IllegalArgumentException e) {
+                    throw new HttpError(400, "bad_contact", e.getMessage());
+                }
+                json(out, 200, contactsJson());
+                return;
+            }
+            if (path.equals("/api/contacts/remove")) {
+                if (store.mailOf(data.optString("name")) == null) throw new HttpError(404, "unknown_contact", "通讯录里没有这个人");
+                store.removeContact(data.optString("name"));
+                json(out, 200, contactsJson());
+                return;
+            }
             if (path.equals("/api/cancel")) {
                 Draft d = drafts.get(data.optString("draft_id"));
                 if (d != null) d.used = true;
@@ -195,11 +214,21 @@ final class Server {
             }
             throw new HttpError(404, "not_found", "没有这个接口");
         } catch (HttpError e) {
-            json(out, e.status, err(e.code, e.getMessage()));
+            JSONObject body2 = err(e.code, e.getMessage());
+            if (e.suggest != null) try { body2.put("suggest", e.suggest); } catch (Exception ignored) { /* optional */ }
+            json(out, e.status, body2);
         } catch (Exception e) {
             Log.w(TAG, "route failed: " + e.getClass().getSimpleName());
             json(out, 500, err("internal", "眼镜上的 GlassMail 出错了"));
         }
+    }
+
+    private JSONObject contactsJson() throws Exception {
+        JSONArray entries = new JSONArray();
+        java.util.List<String> names = store.ordered();
+        for (String n : names) entries.put(new JSONObject().put("name", n).put("email", store.mailOf(n)));
+        return new JSONObject().put("contacts", new JSONArray(names)).put("entries", entries)
+                .put("rev", store.rev()).put("last", store.lastChange());
     }
 
     private static JSONObject parse(byte[] body) throws HttpError {
@@ -241,7 +270,8 @@ final class Server {
         try {
             r = Drafter.draft(store, text, picked);
         } catch (Drafter.DraftError e) {
-            throw new HttpError(422, e.noContact ? "no_contact" : "ai", e.getMessage());
+            if (e.noContact) throw new HttpError(422, "no_contact", e.getMessage(), e.suggest);
+            throw new HttpError(422, "ai", e.getMessage());
         }
         purge();
         Draft d = new Draft();
@@ -274,6 +304,7 @@ final class Server {
         try {
             String ref = Mailer.send(store, d.to, d.contact, d.subject, d.body);
             Log.i(TAG, "mail sent");
+            store.touchRecent(d.contact);
             return new JSONObject().put("sent", true).put("dry_run", false).put("ref", ref);
         } catch (Mailer.SendError e) {
             throw new HttpError(502, "send_failed", e.getMessage());
@@ -290,10 +321,12 @@ final class Server {
     }
 
     // ---- phone contacts page ------------------------------------------------------
-    private void phonePage(OutputStream out, String method, byte[] body) throws java.io.IOException {
+    private void phonePage(OutputStream out, String method, String query, byte[] body) throws java.io.IOException {
         Map<String, String> form = new LinkedHashMap<>();
-        if (method.equals("POST")) {
-            for (String pair : new String(body, StandardCharsets.UTF_8).split("&")) {
+        // GET /m?pin=123456 (the QR code on the glasses) logs straight in; forms POST the same fields.
+        String raw = method.equals("POST") ? new String(body, StandardCharsets.UTF_8) : query;
+        if (method.equals("POST") || raw.startsWith("pin=")) {
+            for (String pair : raw.split("&")) {
                 int k = pair.indexOf('=');
                 if (k > 0) form.put(URLDecoder.decode(pair.substring(0, k), "UTF-8"), URLDecoder.decode(pair.substring(k + 1), "UTF-8"));
             }
@@ -308,10 +341,10 @@ final class Server {
                 else note = "密码不对";
             }
         }
-        if (ok) {
+        if (ok && method.equals("POST")) {
             String action = form.containsKey("action") ? form.get("action") : "";
             try {
-                if (action.equals("add")) { store.putContact(form.get("name"), form.get("email")); note = "已保存：" + form.get("name"); }
+                if (action.equals("add")) { store.putContact(form.get("name"), form.get("email")); note = "已保存：" + form.get("name").trim() + "，眼镜上马上就能用"; }
                 else if (action.equals("delete")) { store.removeContact(form.get("name")); note = "已删除：" + form.get("name"); }
             } catch (Exception e) {
                 note = e.getMessage();
@@ -319,26 +352,39 @@ final class Server {
         }
         StringBuilder h = new StringBuilder();
         h.append("<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>")
-                .append("<title>GlassMail 通讯录</title><style>body{font-family:sans-serif;max-width:520px;margin:20px auto;padding:0 14px;font-size:17px}")
-                .append("input,button{font-size:17px;padding:10px;margin:4px 0;width:100%;box-sizing:border-box}li{margin:10px 0;list-style:none;display:flex;justify-content:space-between;gap:8px}")
-                .append("li form{margin:0}li button{width:auto;padding:6px 12px}.note{color:#0a7;margin:8px 0}ul{padding:0}</style>")
-                .append("<h2>GlassMail 通讯录</h2>");
-        if (!note.isEmpty()) h.append("<p class=note>").append(esc(note)).append("</p>");
+                .append("<title>GlassMail 通讯录</title><style>")
+                .append("*{box-sizing:border-box}body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;margin:0;background:#f4f5f7;color:#111;font-size:16px}")
+                .append(".wrap{max-width:520px;margin:0 auto;padding:18px 14px 40px}h1{font-size:22px;margin:4px 0 2px}.sub{color:#777;font-size:14px;margin:0 0 14px}")
+                .append(".card{background:#fff;border-radius:14px;padding:14px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.06)}")
+                .append("label{display:block;font-size:13px;color:#666;margin:8px 0 4px}input{font-size:17px;padding:12px;width:100%;border:1px solid #ddd;border-radius:10px;background:#fafafa}")
+                .append("button{font-size:17px;padding:12px;width:100%;border:0;border-radius:10px;background:#111;color:#fff;margin-top:12px}")
+                .append(".note{background:#e8f7ee;color:#137a3e;border-radius:10px;padding:10px 12px;margin:10px 0}.bad{background:#fdecec;color:#b42318}")
+                .append("ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #eee}li:first-child{border-top:0}")
+                .append(".av{width:36px;height:36px;border-radius:18px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}")
+                .append(".who{flex:1;min-width:0}.who b{display:block}.who small{color:#777;word-break:break-all}li form{margin:0}li button{width:auto;margin:0;padding:7px 12px;font-size:14px;background:#eee;color:#b42318}")
+                .append("</style><div class=wrap><h1>GlassMail 通讯录</h1><p class=sub>联系人只存在你的眼镜里，不经过任何服务器</p>");
+        if (!note.isEmpty()) h.append("<p class='note").append(ok ? "" : " bad").append("'>").append(esc(note)).append("</p>");
         if (!ok) {
-            h.append("<form method=post><p>输入眼镜上显示的 6 位密码：</p><input name=pin inputmode=numeric autocomplete=off autofocus>")
-                    .append("<button>进入</button></form>");
+            h.append("<div class=card><form method=post><label>输入眼镜上显示的 6 位密码</label><input name=pin inputmode=numeric autocomplete=off autofocus>")
+                    .append("<button>进入</button></form></div>");
         } else {
             String p = esc(given);
-            h.append("<form method=post><input type=hidden name=pin value='").append(p).append("'><input type=hidden name=action value=add>")
-                    .append("<input name=name placeholder='名字（眼镜上会说的叫法，如：老王）' required maxlength=40>")
-                    .append("<input name=email type=email placeholder='邮箱' required><button>添加 / 修改</button></form><ul>");
-            for (Map.Entry<String, String> e : store.contacts().entrySet()) {
-                h.append("<li><span>").append(esc(e.getKey())).append("<br><small>").append(esc(e.getValue())).append("</small></span>")
-                        .append("<form method=post><input type=hidden name=pin value='").append(p).append("'><input type=hidden name=action value=delete>")
-                        .append("<input type=hidden name=name value='").append(esc(e.getKey())).append("'><button>删除</button></form></li>");
+            h.append("<div class=card><form method=post><input type=hidden name=pin value='").append(p).append("'><input type=hidden name=action value=add>")
+                    .append("<label>名字（你对眼镜说的叫法，如：老王、我妈）</label><input name=name required maxlength=40 autocomplete=off>")
+                    .append("<label>邮箱</label><input name=email type=email required autocomplete=off placeholder='name@example.com'>")
+                    .append("<button>保存联系人</button></form></div>");
+            Map<String, String> all = store.contacts();
+            h.append("<div class=card><b>已有 ").append(all.size()).append(" 位联系人</b><ul>");
+            for (String n : store.ordered()) {
+                String mail = all.get(n);
+                h.append("<li><span class=av>").append(esc(n.substring(0, n.offsetByCodePoints(0, 1)))).append("</span><span class=who><b>").append(esc(n))
+                        .append("</b><small>").append(esc(mail)).append("</small></span>")
+                        .append("<form method=post onsubmit=\"return confirm('确定删除这个联系人？')\"><input type=hidden name=pin value='").append(p)
+                        .append("'><input type=hidden name=action value=delete><input type=hidden name=name value='").append(esc(n)).append("'><button>删除</button></form></li>");
             }
-            h.append("</ul>");
+            h.append("</ul></div>");
         }
+        h.append("</div>");
         send(out, 200, "text/html; charset=utf-8", h.toString().getBytes(StandardCharsets.UTF_8));
     }
 

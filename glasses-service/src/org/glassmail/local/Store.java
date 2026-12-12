@@ -2,6 +2,7 @@ package org.glassmail.local;
 
 import android.content.Context;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -26,11 +27,13 @@ final class Store {
     private static Store instance;
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final File configFile, contactsFile;
+    private final File configFile, contactsFile, recentFile;
+    private final ArrayList<String> recent = new ArrayList<>();
+    private int rev;
+    private JSONObject lastChange = new JSONObject();
     private JSONObject config;
     private final LinkedHashMap<String, String> contacts = new LinkedHashMap<>();
     private String setupNonce;
-    private String phonePin = randomDigits(6);
     private long setupNonceUntil;
 
     static synchronized Store get(Context context) {
@@ -41,6 +44,7 @@ final class Store {
     private Store(Context context) {
         configFile = new File(context.getFilesDir(), "config.json");
         contactsFile = new File(context.getFilesDir(), "contacts.json");
+        recentFile = new File(context.getFilesDir(), "recent.json");
         config = readJson(configFile);
         JSONObject c = readJson(contactsFile);
         for (Iterator<String> it = c.keys(); it.hasNext(); ) {
@@ -48,6 +52,8 @@ final class Store {
             String mail = c.optString(name, "");
             if (!name.trim().isEmpty() && EMAIL.matcher(mail).matches()) contacts.put(name.trim(), mail.trim());
         }
+        JSONArray r = readJson(recentFile).optJSONArray("names");
+        for (int i = 0; r != null && i < r.length(); i++) if (contacts.containsKey(r.optString(i))) recent.add(r.optString(i));
     }
 
     // ---- settings -----------------------------------------------------------
@@ -115,14 +121,52 @@ final class Store {
         return ok;
     }
 
-    /** PIN for the phone contacts page; shown only on the glasses screen. */
-    synchronized String phonePin() { return phonePin; }
-    synchronized void newPhonePin() { phonePin = randomDigits(6); }
+    /** PIN for the phone contacts page; shown only on the glasses screen. Kept across restarts so a
+     *  phone bookmark keeps working; replaced after too many wrong tries. */
+    synchronized String phonePin() {
+        String pin = config.optString("phone_pin", "");
+        if (pin.matches("\\d{6}")) return pin;
+        return newPhonePin();
+    }
+    synchronized String newPhonePin() {
+        String pin = randomDigits(6);
+        try {
+            JSONObject next = new JSONObject(config.toString()).put("phone_pin", pin);
+            writeJson(configFile, next);
+            config = next;
+        } catch (Exception ignored) { /* keep it in memory only */ }
+        return pin;
+    }
 
     // ---- contacts -----------------------------------------------------------
     synchronized Map<String, String> contacts() { return new LinkedHashMap<>(contacts); }
     synchronized List<String> names() { return new ArrayList<>(contacts.keySet()); }
     synchronized String mailOf(String name) { return contacts.get(name); }
+
+    /** Contacts for showing on screen: most recently mailed first, then the rest in the order added. */
+    synchronized List<String> ordered() {
+        ArrayList<String> out = new ArrayList<>();
+        for (String n : recent) if (contacts.containsKey(n)) out.add(n);
+        for (String n : contacts.keySet()) if (!out.contains(n)) out.add(n);
+        return out;
+    }
+    synchronized int rev() { return rev; }
+    synchronized JSONObject lastChange() { return lastChange; }
+
+    synchronized void touchRecent(String name) {
+        recent.remove(name);
+        recent.add(0, name);
+        while (recent.size() > 50) recent.remove(recent.size() - 1);
+        try { writeJson(recentFile, new JSONObject().put("names", new JSONArray(recent))); } catch (Exception ignored) { /* order only */ }
+    }
+
+    private void changed(String action, String name, String mail) {
+        rev++;
+        try {
+            lastChange = new JSONObject().put("action", action).put("name", name).put("email", mail == null ? "" : mail)
+                    .put("rev", rev).put("at", System.currentTimeMillis());
+        } catch (Exception ignored) { /* display only */ }
+    }
 
     synchronized void putContact(String name, String mail) throws Exception {
         name = name == null ? "" : name.trim();
@@ -132,11 +176,15 @@ final class Store {
         if (contacts.size() >= 300 && !contacts.containsKey(name)) throw new IllegalArgumentException("联系人太多了");
         contacts.put(name, mail);
         saveContacts();
+        changed("add", name, mail);
     }
 
     synchronized void removeContact(String name) throws Exception {
-        contacts.remove(name);
+        String mail = contacts.remove(name);
+        if (mail == null) return;
+        recent.remove(name);
         saveContacts();
+        changed("remove", name, mail);
     }
 
     private void saveContacts() throws Exception {

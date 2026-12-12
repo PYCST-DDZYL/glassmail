@@ -15,7 +15,7 @@ export function readConfig(wx, params = {}) {
 }
 
 export class ApiError extends Error {
-  constructor(message, code = 'error', status = 0) { super(message); this.code = code; this.status = status; }
+  constructor(message, code = 'error', status = 0, suggest = '') { super(message); this.code = code; this.status = status; this.suggest = suggest; }
 }
 
 export function createApi({ fetch: fetcher, config, timeoutMs = 60000 }) {
@@ -40,7 +40,7 @@ export function createApi({ fetch: fetcher, config, timeoutMs = 60000 }) {
         });
         let data;
         try { data = await response.json(); } catch (_) { data = null; }
-        if (!response.ok) throw new ApiError(data?.message || ('服务器错误 ' + response.status), data?.error || 'http', response.status);
+        if (!response.ok) throw new ApiError(data?.message || ('服务器错误 ' + response.status), data?.error || 'http', response.status, typeof data?.suggest === 'string' ? data.suggest : '');
         if (!data || typeof data !== 'object' || Array.isArray(data)) {
           throw new ApiError('服务器返回格式不对', 'invalid_response');
         }
@@ -59,6 +59,9 @@ export function createApi({ fetch: fetcher, config, timeoutMs = 60000 }) {
   return {
     health: () => request('/api/health'),
     contacts: () => request('/api/contacts'),
+    addContact: (name, email) => request('/api/contacts/add', { name, email }),
+    removeContact: (name) => request('/api/contacts/remove', { name }),
+    phone: () => request('/api/phone'),
     draftFromText: (text, contact) => request('/api/draft', contact ? { text, contact } : { text }),
     draftFromVoice: (pcm_base64) => request('/api/draft', { pcm_base64 }),
     send: (draft_id) => request('/api/send', { draft_id }),
