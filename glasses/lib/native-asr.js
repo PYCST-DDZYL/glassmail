@@ -10,7 +10,7 @@
 
 const MAX_MS = 30000;
 const SETTLE_MS = 4000;
-const START_MS = 3000;
+const START_MS = 5000;
 const QUIET = new Set(['aborted']);
 const MESSAGES = {
   'no-speech': '没听到声音，请再说一次',

@@ -483,3 +483,27 @@ test('修改: speak a change with the email on screen; the new version replaces 
   p.runAction('edit'); key(p, 'onKeyUp', 'Backspace');
   assert.equal(p.data.phase, 'draft');
 });
+
+test('local edition: glasses speech that fails to start is retried, never switched to recording', async () => {
+  const base = server([]);
+  const local = async (url, opts) => url.endsWith('/api/health') ? response(200, {ok: true, local: true, server_asr: false}) : base(url, opts);
+  let fails = 1;
+  class Flaky {
+    constructor() { Flaky.last = this; Flaky.count = (Flaky.count || 0) + 1; }
+    start() { if (fails-- > 0) throw new Error('busy'); this.started = true; }
+    stop() { this.stopped = true; } abort() { this.aborted = true; this.onend?.(); }
+  }
+  const p = page({Recognizer: Flaky, fetchImpl: local});
+  p.onLoad({}); await flush();
+  tap(p);
+  assert.equal(p.data.engine, '眼镜识别'); assert.equal(p.data.phase, 'recording');
+  p.fire();
+  assert.equal(Flaky.count, 2); assert.equal(Flaky.last.started, true);   // second try worked
+  Flaky.last.onstart(); assert.equal(p.data.phase, 'recording');
+  // fails twice: a clear message, still on the glasses' own speech for the next try
+  const p2 = page({Recognizer: fakeRecognizer({failStart: true}), fetchImpl: local});
+  p2.onLoad({}); await flush();
+  tap(p2); p2.fire();
+  assert.equal(p2.data.phase, 'error'); assert.match(p2.data.message, /没启动/);
+  assert.equal(p2.data.engine, '眼镜识别');
+});

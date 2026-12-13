@@ -98,6 +98,9 @@ export default {
       const h = await this._api.health();
       const mode = h.dry_run ? '演示' : h.demo_drafter ? '演示起草' : '';
       this.setData({mode});
+      // The local edition (on the glasses) cannot transcribe recordings: never fall back to it.
+      this._serverAsr = h.server_asr !== false;
+      if (!this._serverAsr && this._native && this._engine !== 'native') this.useInput('native');
       trace('server.ok', {dryRun: h.dry_run, demo: h.demo_drafter});
     } catch (error) {
       if (this.data.phase === 'idle') this.fail(error.message);
@@ -123,6 +126,13 @@ export default {
       v.onerror = (event) => {
         if (!mine() || !this._active) return;
         if (event.early && v === this._native) {
+          if (this._serverAsr === false) {
+            // Nothing to fall back to. A recognizer that was slow or busy (another app had the
+            // microphone) usually works on a second try, so retry once by itself.
+            if (!this._retried) { this._retried = true; this._retry = true; trace('voice.retry', {error: event.error}); return; }
+            this._failed = '眼镜的语音识别没启动，请再说一次';
+            return;
+          }
           // The glasses' recognizer is not usable here: switch to server transcription.
           trace('voice.fallback', {error: event.error});
           this._fallback = true;
@@ -133,6 +143,12 @@ export default {
       v.onend = () => {
         if (!mine() || !this._active) return;
         const note = this._note; this._note = null;
+        if (this._retry) {
+          this._retry = false;
+          if (this.listening()) { this._voiceStarted = false; setTimeout(() => { if (this._active && this.listening() && this._voice === v) v.start(); }, 400); }
+          else this.go(this._editing ? 'draft' : 'idle');
+          return;
+        }
         if (this._fallback) {
           this._fallback = false;
           this.useInput('server');
@@ -162,7 +178,7 @@ export default {
     this.dropDraft();
     this._editing = false;
     this._gen++;
-    this._note = null; this._failed = null; this._fallback = false; this._stopping = false;
+    this._note = null; this._failed = null; this._fallback = false; this._retry = false; this._retried = false; this._stopping = false;
     this._voiceStarted = false;
     this.go('recording', {level: 0, message: '', heard: ''});
     this._voice.start();
@@ -172,7 +188,7 @@ export default {
     if (this.data.phase !== 'draft' || !this._draftId) return;
     this._editing = true;
     this._gen++;
-    this._note = null; this._failed = null; this._fallback = false; this._stopping = false;
+    this._note = null; this._failed = null; this._fallback = false; this._retry = false; this._retried = false; this._stopping = false;
     this._voiceStarted = false;
     this.go('editing', {heard: ''});
     this._voice.start();
@@ -186,7 +202,7 @@ export default {
     this._voice.stop();
   },
   abortRecording() {
-    this._note = null; this._failed = null; this._fallback = false; this._voiceStarted = false;
+    this._note = null; this._failed = null; this._fallback = false; this._retry = false; this._retried = false; this._voiceStarted = false;
     this._voice.abort();
     this.go(this._editing ? 'draft' : 'idle');
   },
