@@ -3,9 +3,7 @@
 /* header */
 .top {height:44px;flex-shrink:0;display:flex;flex-direction:row;align-items:center;justify-content:space-between;}
 .brand-row {display:flex;flex-direction:row;align-items:center;}
-.logo {width:28px;height:28px;margin-right:10px;border-radius:8px;background-color:#ffffff;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
-.env {width:18px;height:13px;border:2px solid #000000;border-radius:2px;box-sizing:border-box;position:relative;overflow:hidden;}
-.env-flap {position:absolute;left:2px;top:-7px;width:10px;height:10px;border-right:2px solid #000000;border-bottom:2px solid #000000;transform:rotate(45deg);}
+.logo {width:32px;height:32px;margin-right:10px;flex-shrink:0;}
 .title {font-size:19px;font-weight:700;line-height:26px;white-space:nowrap;}
 .mode {margin-left:8px;font-size:12px;line-height:18px;padding:0 7px;border:1px solid #8a8a8a;border-radius:9px;color:#bdbdbd;white-space:nowrap;}
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.png" width="128" alt="GlassMail"></p>
+
 # GlassMail
 
 [![test](https://github.com/PYCST-DDZYL/glassmail/actions/workflows/test.yml/badge.svg)](https://github.com/PYCST-DDZYL/glassmail/actions/workflows/test.yml)

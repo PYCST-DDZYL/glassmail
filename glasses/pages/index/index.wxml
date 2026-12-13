@@ -1,7 +1,7 @@
 <view class="app">
   <view class="top">
     <view class="brand-row">
-      <view class="logo"><view class="env"><view class="env-flap"></view></view></view>
+      <image class="logo" src="/assets/logo.png"></image>
       <text class="title">GlassMail</text>
       <text ink:if="{{mode}}" class="mode">{{mode}}</text>
     </view>
