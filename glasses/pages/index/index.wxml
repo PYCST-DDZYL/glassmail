@@ -7,7 +7,7 @@
     </view>
   </view>
 
-  <view class="body">
+  <view class="body {{phase === 'pick' ? 'body-tall' : ''}}">
     <view ink:if="{{phase === 'idle'}}" class="center">
       <view class="halo"><view class="orb">
         <view class="mic"></view><view class="mic-arc"></view><view class="mic-stem"></view>
@@ -33,7 +33,7 @@
     <view ink:if="{{phase === 'working' || phase === 'sending'}}" class="center">
       <view class="dots"><view class="dot"></view><view class="dot dot-mid"></view><view class="dot dot-dim"></view></view>
       <text class="lead">{{status}}</text>
-      <text class="hint">{{phase === 'working' ? 'AI 正在帮你写，几秒钟' : '正在用你的邮箱发出'}}</text>
+      <text class="hint">{{workHint ? workHint : (phase === 'working' ? 'AI 正在帮你写，几秒钟' : '正在用你的邮箱发出')}}</text>
     </view>
 
     <scroll-view ink:if="{{phase === 'draft' || phase === 'editing' || phase === 'revising'}}" class="draft" scroll-y="{{true}}" scroll-top="{{scrollTop}}">
@@ -92,17 +92,14 @@
       </view>
     </view>
 
-    <view ink:if="{{phase === 'contact'}}" class="center">
-      <text class="tag">{{newAction === 'add' ? '添加联系人' : '删除联系人'}}</text>
-      <view class="card card-wide">
-        <view class="avatar"><text class="avatar-text">{{initial}}</text></view>
-        <view class="who">
-          <text class="to-name">{{newName}}</text>
-          <text class="to-mail">{{newEmail}}</text>
-        </view>
+    <view ink:if="{{phase === 'contact' || phase === 'contactEdit' || phase === 'contactWorking'}}" class="center">
+      <text class="c-tag">{{newAction === 'remove' ? '删除联系人' : (saving ? '正在保存…' : '添加联系人')}}</text>
+      <view class="avatar avatar-big"><text class="avatar-text avatar-text-big">{{initial}}</text></view>
+      <text class="c-name">{{newName ? newName : '（还没有名字）'}}</text>
+      <view class="c-mail">
+        <text class="c-local">{{newLocal}}</text>
+        <text class="c-domain">{{newDomain}}</text>
       </view>
-      <text ink:if="{{saving}}" class="hint">正在保存…</text>
-      <text ink:if="{{!saving}}" class="hint">名字和邮箱对就单击确认，不对就取消或重说</text>
     </view>
 
     <view ink:if="{{phase === 'done'}}" class="center">
@@ -123,13 +120,14 @@
     </view>
   </view>
 
+  <!-- One line for what is being heard or a short note, then the buttons: always in the same place. -->
+  <view class="live" ink:if="{{phase !== 'pick'}}">
+    <text ink:if="{{phase === 'editing'}}" class="live-text">{{heard ? heard : '说出要怎么改…'}}</text>
+    <text ink:if="{{phase === 'contactEdit'}}" class="live-text">{{heard ? heard : '比如：第三个字母改成 F'}}</text>
+    <text ink:if="{{phase === 'revising' || phase === 'contactWorking'}}" class="live-text">正在修改…</text>
+    <text ink:if="{{phase !== 'editing' && phase !== 'contactEdit' && phase !== 'revising' && phase !== 'contactWorking'}}" class="live-text">{{notice}}</text>
+  </view>
   <view class="bar" ink:if="{{phase !== 'pick'}}">
-    <text ink:if="{{phase === 'editing'}}" class="bar-hint bar-live">{{heard ? heard : '说出要怎么改…'}}</text>
-    <text ink:if="{{phase === 'revising'}}" class="bar-hint bar-live">正在修改…</text>
-    <text ink:if="{{phase !== 'editing' && phase !== 'revising' && notice}}" class="bar-hint bar-live">{{notice}}</text>
-    <text ink:if="{{phase !== 'editing' && phase !== 'revising' && !notice}}" class="bar-hint">{{actions.length > 1 ? '滑动切换 · 单击确定' : ''}}</text>
-    <view class="buttons">
-      <button ink:for="{{actions}}" ink:key="id" class="action {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
-    </view>
+    <button ink:for="{{actions}}" ink:key="id" class="action {{focus === index ? 'focused' : ''}}" data-action="{{item.id}}" bindtap="handleAction">{{item.label}}</button>
   </view>
 </view>

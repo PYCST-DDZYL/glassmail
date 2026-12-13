@@ -67,6 +67,8 @@ export function createApi({ fetch: fetcher, config, timeoutMs = 75000 }) {
     draftFromVoice: (pcm_base64) => request('/api/draft', { pcm_base64 }),
     send: (draft_id) => request('/api/send', { draft_id }),
     revise: (draft_id, instruction) => request('/api/revise', { draft_id, instruction }),
+    // AI turns a spoken contact (or a spoken change to `current`) into {name, email, valid, problem}.
+    understandContact: (text, current) => request('/api/contacts/understand', current ? { text, name: current.name, email: current.email } : { text }),
     cancel: (draft_id) => request('/api/cancel', { draft_id }),
   };
 }

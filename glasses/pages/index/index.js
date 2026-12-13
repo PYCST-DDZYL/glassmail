@@ -7,6 +7,7 @@ import {parseContactCommand} from '../../lib/contacts.js';
 import {encodeQr} from '../../lib/qr.js';
 
 // Said while editing: go back one version, no AI needed.
+const VALID_MAIL = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 const UNDO = /^(撤销|撤回|改回去|改回来|还原|恢复原样|回到上一步|上一步|上一个版本)/;
 const QR_PX = 164;      // canvas size on the 联系人 screen
 const POLL_MS = 2000;   // how often the 联系人 screen checks for contacts added from the phone
@@ -20,7 +21,8 @@ const PREVIEW = {
   editing: ['editing', {contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会', body: '明天下午三点有个会议，记得带上电脑。', heard: '在会议后面加一句地点在三楼'}],
   countdown: ['countdown', {count: 5, contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会'}],
   people: ['people', {phoneUrl: 'http://192.168.1.23:8788/m', pin: '123456', people: [{name: '我自己', email: 'me@example.com', initial: '我'}, {name: '张三', email: '12345678@qq.com', initial: '张'}], total: 2, last: {action: 'add', name: '张三', email: '12345678@qq.com'}}],
-  contact: ['contact', {newAction: 'add', newName: '张三', newEmail: '12345678@qq.com', initial: '张', heard: '添加联系人，张三，QQ 号 12345678'}],
+  contact: ['contact', {newAction: 'add', initial: 'L', newName: 'Lucas', newEmail: 'lucas.demo@example.com', newLocal: 'l u c a s . d e m o', newDomain: '@example.com'}],
+  contactEdit: ['contactEdit', {newAction: 'add', initial: 'L', newName: 'Lucas', newEmail: 'lucas.demo@example.com', newLocal: 'l u c a s . d e m o', newDomain: '@example.com', heard: '把第三个字母改成 k'}],
   done: ['done', {message: '已保存 张三'}],
   error: ['error', {message: '连不上 AI 服务，检查眼镜网络', heard: '测试一下这个能不能成功发送邮件'}],
 };
@@ -41,6 +43,7 @@ export default {
     this._active = true;
     this._gen = 0;
     this._history = [];   // earlier versions of the draft, for 撤销
+    this._contactHistory = []; this._contactValid = true;
     this._config = readConfig(wx, params);
     this._api = createApi({fetch, config: this._config});
     this._recorder = createVoiceInput({wx});
@@ -56,7 +59,6 @@ export default {
     if (typeof params.preview === 'string' && PREVIEW[params.preview]) {
       this._gen++; this.go(...PREVIEW[params.preview]);
       if (params.preview === 'people') setTimeout(() => this.drawQr('http://192.168.1.23:8788/m?pin=123456'), 100);
-      if (params.preview === 'contact') this.setData({actions: [{id: 'save', label: '保存'}, {id: 'new', label: '取消'}]});
       return;
     }
     // Testing without speaking: demoText is "what was said", demoEdit one spoken change applied to the draft.
@@ -81,11 +83,17 @@ export default {
     this._other()?.abort();
     if (this.data.phase === 'recording' || this.data.phase === 'working') this.go('idle');
     if (this.data.phase === 'editing' || this.data.phase === 'revising') this.go('draft');
+    if (this.data.phase === 'contactEdit' || this.data.phase === 'contactWorking') this.backToContact();
   },
-  listening() { return this.data.phase === 'recording' || this.data.phase === 'editing'; },
+  listening() { return this.data.phase === 'recording' || this.data.phase === 'editing' || this.data.phase === 'contactEdit'; },
+  // Where a spoken change returns to: the email, or the contact being added.
+  editHome(patch = {}) {
+    if (this._editing === 'contact') this.backToContact(patch);
+    else this.go('draft', patch);
+  },
 
   go(phase, patch = {}) {
-    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, notice: '', ...patch});
+    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, notice: '', workHint: '', ...patch});
   },
   fail(message, heard = '') {
     this.go('error', {message, heard});
@@ -119,7 +127,7 @@ export default {
       if (!v) continue;
       const mine = () => this._voice === v;
       v.onlevel = (level) => { if (mine() && this._active && this.data.phase === 'recording') this.setData({level: Math.round(level * 100)}); };
-      v.onstart = () => { if (!mine()) return; this._voiceStarted = true; if (this._active) this.go(this._editing ? 'editing' : 'recording', {level: 0, heard: ''}); trace('voice.start', {engine: this._engine}); };
+      v.onstart = () => { if (!mine()) return; this._voiceStarted = true; if (this._active) this.go(this._editing === 'contact' ? 'contactEdit' : this._editing ? 'editing' : 'recording', {level: 0, heard: ''}); trace('voice.start', {engine: this._engine}); };
       v.oninterim = (text) => { if (mine() && this._active && this.listening()) this.setData({heard: text.slice(-60)}); };
       v.ontext = (text) => { if (mine()) { this._note = {text}; trace('voice.text', {chars: text.length}); } };
       v.onrecorded = (note) => { if (mine()) { this._note = note; trace('voice.recorded', {seconds: note.duration}); } };
@@ -146,21 +154,21 @@ export default {
         if (this._retry) {
           this._retry = false;
           if (this.listening()) { this._voiceStarted = false; setTimeout(() => { if (this._active && this.listening() && this._voice === v) v.start(); }, 400); }
-          else this.go(this._editing ? 'draft' : 'idle');
+          else if (this._editing) this.editHome(); else this.go('idle');
           return;
         }
         if (this._fallback) {
           this._fallback = false;
           this.useInput('server');
           if (this.listening()) { this._voiceStarted = false; this._voice.start(); }
-          else this.go(this._editing ? 'draft' : 'idle');
+          else if (this._editing) this.editHome(); else this.go('idle');
           return;
         }
         const failed = this._failed; this._failed = null;
         if (this._editing) {
           // Editing never leaves the email: problems show as a short note under it.
-          if (note && note.text) this.reviseText(note.text);
-          else if (this.data.phase === 'editing') this.go('draft', {notice: failed || '没听清，请再说一次'});
+          if (note && note.text) { if (this._editing === 'contact') this.reviseContact(note.text); else this.reviseText(note.text); }
+          else if (this.data.phase === 'editing' || this.data.phase === 'contactEdit') this.editHome({notice: failed || '没听清，请再说一次'});
           return;
         }
         if (note && note.text) this.handleText(note.text);
@@ -184,13 +192,14 @@ export default {
     this._voice.start();
   },
   // 修改: listen for one spoken change while the whole email stays on screen.
-  startEdit() {
-    if (this.data.phase !== 'draft' || !this._draftId) return;
-    this._editing = true;
+  startEdit(kind = 'draft') {
+    if (kind === 'draft' && (this.data.phase !== 'draft' || !this._draftId)) return;
+    if (kind === 'contact' && (this.data.phase !== 'contact' || this.data.newAction !== 'add')) return;
+    this._editing = kind;
     this._gen++;
     this._note = null; this._failed = null; this._fallback = false; this._retry = false; this._retried = false; this._stopping = false;
     this._voiceStarted = false;
-    this.go('editing', {heard: ''});
+    this.go(kind === 'contact' ? 'contactEdit' : 'editing', {heard: ''});
     this._voice.start();
   },
   stopRecording() {
@@ -204,7 +213,7 @@ export default {
   abortRecording() {
     this._note = null; this._failed = null; this._fallback = false; this._retry = false; this._retried = false; this._voiceStarted = false;
     this._voice.abort();
-    this.go(this._editing ? 'draft' : 'idle');
+    if (this._editing) this.editHome(); else this.go('idle');
   },
   async reviseText(text) {
     if (UNDO.test(text.replace(/[\s，。,.!！]/g, ''))) { this.undoEdit(); return; }
@@ -236,11 +245,8 @@ export default {
     const cmd = parseContactCommand(text);
     if (!cmd) { await this.draftText(text); return; }
     trace('contact.command', {action: cmd.action, ok: !cmd.problem});
+    if (cmd.action === 'add') { this._contactHistory = []; await this.understandContact(text, null); return; }
     if (cmd.problem) { this.fail(cmd.problem, text.slice(-80)); return; }
-    if (cmd.action === 'add') {
-      this.showContact('add', cmd.name, cmd.email, text);
-      return;
-    }
     const gen = ++this._gen;
     try {
       const {entries} = await this._api.contacts();
@@ -252,13 +258,59 @@ export default {
       if (gen === this._gen && this._active) this.fail(error.message, text.slice(-80));
     }
   },
-  showContact(action, name, email, heard) {
-    this.go('contact', {newAction: action, newName: name, newEmail: email, initial: name.slice(0, 1),
-      heard: heard.slice(-80), saving: false,
-      actions: [{id: 'save', label: action === 'add' ? '保存' : '删除'}, {id: 'new', label: '取消'}]});
+  // Spoken contacts: the AI reads names, spelled letters ("字母 L") and any mail provider, and
+  // applies spoken fixes ("第三个字母改成 f"). Nothing is saved until 保存 on the confirm screen.
+  async understandContact(text, current) {
+    const gen = ++this._gen;
+    if (current) this.go('contactWorking', {heard: text.slice(-60)});
+    else this.go('working', {status: '正在整理联系人', workHint: 'AI 正在听写名字和邮箱'});
+    try {
+      const r = await this._api.understandContact(text, current);
+      if (gen !== this._gen || !this._active) return;
+      if (current && (r.name !== current.name || r.email !== current.email)) this._contactHistory.push(current);
+      if (!r.name && !r.email) {
+        if (current) this.backToContact({notice: r.problem || '没听懂，请换个说法'});
+        else this.fail(r.problem || '没听清名字和邮箱，请再说一次', text.slice(-80));
+        return;
+      }
+      this.showContact('add', r.name, r.email, {valid: !!r.valid, notice: r.problem || ''});
+      trace('contact.understood', {valid: !!r.valid, edit: !!current});
+    } catch (error) {
+      if (gen !== this._gen || !this._active) return;
+      if (current) { this.backToContact({notice: error.message}); return; }
+      // AI unreachable: the on-glasses rules still handle "QQ 号 …" and spoken full addresses.
+      const cmd = parseContactCommand(text);
+      if (cmd && cmd.email) { this.showContact('add', cmd.name, cmd.email, {valid: true}); return; }
+      this.fail(error.message, text.slice(-80));
+    }
+  },
+  reviseContact(text) {
+    const current = {name: this.data.newName, email: this.data.newEmail};
+    if (UNDO.test(text.replace(/[\s，。,.!！]/g, ''))) {
+      const last = this._contactHistory.pop();
+      if (!last) { this.backToContact({notice: '已经是最早的版本'}); return; }
+      this.showContact('add', last.name, last.email, {valid: VALID_MAIL.test(last.email)});
+      return;
+    }
+    this.understandContact(text, current);
+  },
+  showContact(action, name, email, {valid = true, notice = ''} = {}) {
+    const at = email.indexOf('@');
+    const local = at >= 0 ? email.slice(0, at) : email;
+    this._contactValid = action === 'remove' || valid;
+    this.go('contact', {newAction: action, newName: name, newEmail: email, initial: (name || '?').slice(0, 1),
+      newLocal: local.split('').join(' '), newDomain: at >= 0 ? email.slice(at) : '',
+      saving: false, notice, actions: this.contactActions(action)});
+  },
+  contactActions(action = this.data.newAction) {
+    if (action === 'remove') return [{id: 'save', label: '删除'}, {id: 'new', label: '取消'}];
+    return this._contactValid ? actionsFor('contact') : actionsFor('contact').filter((a) => a.id !== 'save');
+  },
+  backToContact(patch = {}) {
+    this.go('contact', {actions: this.contactActions(), saving: false, ...patch});
   },
   async saveContact() {
-    if (this.data.phase !== 'contact' || this.data.saving) return;
+    if (this.data.phase !== 'contact' || this.data.saving || !this._contactValid) return;
     const {newAction: action, newName: name, newEmail: email} = this.data;
     const gen = ++this._gen;
     this.setData({saving: true});
@@ -438,7 +490,7 @@ export default {
     else if (id === 'new') this.go('idle', {message: ''});
     else if (id === 'change') this.changeRecipient();
     else if (id === 'hold') this.holdSend();
-    else if (id === 'edit') this.startEdit();
+    else if (id === 'edit') this.startEdit(this.data.phase === 'contact' ? 'contact' : 'draft');
     else if (id === 'people') this.openPeople();
     else if (id === 'save') this.saveContact();
     else if (id.startsWith('pick:') && this.data.phase === 'pick' && this._pickText) this.draftText(this._pickText, id.slice(5));
@@ -460,6 +512,7 @@ export default {
     if (event.code === 'Backspace') {
       if (this.listening()) { this.abortRecording(); event.preventDefault?.(); }
       else if (this.data.phase === 'countdown') { this.holdSend(); event.preventDefault?.(); }
+      else if (this.data.phase === 'contactWorking') { this._gen++; this.backToContact(); event.preventDefault?.(); }
       else if (this.data.phase === 'people' || this.data.phase === 'contact') { this._gen++; this.go('idle'); event.preventDefault?.(); }
       else if (this.data.phase === 'draft' || this.data.phase === 'pick') { this.cancelDraft(); event.preventDefault?.(); }
       return;

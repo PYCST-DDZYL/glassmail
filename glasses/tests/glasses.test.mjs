@@ -410,10 +410,13 @@ test('voice: add a contact -> confirm screen -> saved; remove checks the name ex
   const p = page({fetchImpl: async (url, opts) => {
     calls.push([url.replace('http://s', ''), opts.body && JSON.parse(opts.body)]);
     if (url.endsWith('/api/contacts')) return response(200, {contacts: ['张三'], entries: [{name: '张三', email: 'a@qq.com'}], rev: 1});
+    if (url.endsWith('/api/contacts/understand')) return response(200, {name: '李四', email: '87654321@qq.com', valid: true, problem: null});
     return response(200, {ok: true, contacts: [], entries: []});
   }});
   p.onLoad({}); await flush();
   await p.handleText('添加联系人，李四，QQ号 87654321');
+  assert.deepEqual(calls.find((c) => c[0] === '/api/contacts/understand')[1], {text: '添加联系人，李四，QQ号 87654321'});
+  assert.equal(p.data.newLocal, '8 7 6 5 4 3 2 1'); assert.equal(p.data.newDomain, '@qq.com');
   assert.equal(p.data.phase, 'contact');
   assert.equal(p.data.newEmail, '87654321@qq.com');
   assert.equal(calls.filter((c) => c[0] === '/api/contacts/add').length, 0);  // nothing saved before confirming
@@ -506,4 +509,48 @@ test('local edition: glasses speech that fails to start is retried, never switch
   tap(p2); p2.fire();
   assert.equal(p2.data.phase, 'error'); assert.match(p2.data.message, /没启动/);
   assert.equal(p2.data.engine, '眼镜识别');
+});
+
+test('voice add: AI spells the address, no provider -> no 保存 until fixed, spoken fixes and 撤销', async () => {
+  const asked = [];
+  let reply = {name: 'Lucas', email: 'abcdemo', valid: false, problem: '没听到是哪个邮箱，QQ、163 还是 Gmail？'};
+  const p = page({fetchImpl: async (url, opts) => {
+    const body = opts.body ? JSON.parse(opts.body) : {};
+    if (url.endsWith('/api/contacts/understand')) { asked.push(body); return response(200, reply); }
+    return response(200, {ok: true, contacts: [], entries: []});
+  }});
+  p.onLoad({}); await flush();
+  await p.handleText('添加联系人 Lucas 邮箱是字母 A B C D E M O');
+  assert.equal(p.data.phase, 'contact');
+  assert.deepEqual(p.data.actions.map((a) => a.id), ['edit', 'new']);      // cannot save half an address
+  assert.match(p.data.notice, /哪个邮箱/);
+  p.runAction('save'); assert.equal(p.data.phase, 'contact');
+  // 修改 by voice: the current contact goes with the spoken change
+  reply = {name: 'Lucas', email: 'abcdemo@example.com', valid: true, problem: null};
+  p.runAction('edit'); assert.equal(p.data.phase, 'contactEdit');
+  p._voice.onstart(); p._voice.ontext('艾特 example 点 com'); p._voice.onend(); await flush(); await flush();
+  assert.deepEqual(asked[1], {text: '艾特 example 点 com', name: 'Lucas', email: 'abcdemo'});
+  assert.equal(p.data.phase, 'contact'); assert.equal(p.data.newEmail, 'abcdemo@example.com');
+  assert.deepEqual(p.data.actions.map((a) => a.id), ['save', 'edit', 'new']); assert.equal(p.data.notice, '');
+  reply = {name: 'Lucas', email: 'abfdemo@example.com', valid: true, problem: null};
+  p.runAction('edit'); p._voice.onstart(); p._voice.ontext('第三个字母改成 F'); p._voice.onend(); await flush(); await flush();
+  assert.equal(p.data.newEmail, 'abfdemo@example.com');
+  // 撤销 goes back without the AI
+  const n = asked.length;
+  p.runAction('edit'); p._voice.onstart(); p._voice.ontext('撤销'); p._voice.onend(); await flush();
+  assert.equal(asked.length, n); assert.equal(p.data.newEmail, 'abcdemo@example.com');
+  // back while the AI works returns to the contact, not the start screen
+  p.runAction('edit'); p._voice.onstart(); p._voice.ontext('去掉最后一个字母'); p._voice.onend();
+  assert.equal(p.data.phase, 'contactWorking');
+  key(p, 'onKeyUp', 'Backspace'); assert.equal(p.data.phase, 'contact');
+});
+
+test('voice add: AI unreachable still handles a plain QQ number on the glasses', async () => {
+  const p = page({fetchImpl: async (url) => url.endsWith('/api/contacts/understand')
+    ? response(422, {error: 'ai', message: '连不上 AI 服务'}) : response(200, {ok: true})});
+  p.onLoad({}); await flush();
+  await p.handleText('添加联系人，李四，QQ号 87654321');
+  assert.equal(p.data.phase, 'contact'); assert.equal(p.data.newEmail, '87654321@qq.com');
+  await p.handleText('添加联系人 Lucas 字母 L U'); await flush();
+  assert.equal(p.data.phase, 'error'); assert.match(p.data.message, /AI/);
 });

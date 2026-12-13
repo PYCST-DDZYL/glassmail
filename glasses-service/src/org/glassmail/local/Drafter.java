@@ -77,6 +77,46 @@ final class Drafter {
         return new JSONObject().put("subject", cut(newSubject, 80)).put("body", cut(newBody, 5000));
     }
 
+    static final String CONTACT_PROMPT = "你帮用户用语音在通讯录里添加联系人。用户的话由语音识别转成文字，可能有同音字、空格和标点。\n"
+            + "把它整理成联系人的名字和邮箱，只输出一个 JSON 对象，不要任何别的文字，键为：\n"
+            + "  name: 联系人名字，照用户说的写（如 张三、Lucas、王小明），不要加「先生」等称呼\n"
+            + "  email: 邮箱地址，全部小写，不含空格；没说后缀时只写 @ 前面的部分\n"
+            + "  problem: 缺名字、没说是哪个邮箱后缀、或听不懂时，用一句很短的中文说明（如：没听到是哪个邮箱，QQ、163 还是 Gmail？）；否则填 null\n"
+            + "规则：\n"
+            + "- 「字母 L」「L 是 Lucy 的 L」「大写 L」都表示字母 l；中文读音也要认：诶/艾=a，比=b，西=c，迪=d，伊/衣=e，艾弗=f，吉=g，艾尺=h，爱/挨=i，杰=j，开=k，艾勒/艾欧=l，艾姆=m，恩=n，欧=o，屁/皮=p，扣=q，啊=r，艾斯=s，提=t，优/尤=u，维=v，达不溜=w，艾克斯=x，歪/外=y，贼/Z=z\n"
+            + "- 数字：零〇0 一幺1 二两2 三3 四4 五5 六6 七7 八8 九9；艾特/at=@，点/dot=.，下划线=_，横杠/中划线/减号=-\n"
+            + "- 后缀：谷歌邮箱/Gmail=gmail.com，QQ邮箱/扣扣=qq.com，Foxmail=foxmail.com，网易163=163.com，网易126=126.com，yeah=yeah.net，搜狐=sohu.com，新浪=sina.com，微软/Outlook=outlook.com，Hotmail=hotmail.com，Live=live.com，苹果/iCloud=icloud.com，雅虎=yahoo.com，139=139.com，阿里云=aliyun.com；用户直接念出的后缀照念的写\n"
+            + "- 只说了一串数字但没说是哪家邮箱时，不要自己猜 QQ，按没说后缀处理\n"
+            + "- 如果给了「当前联系人」，用户说的是对它的修改（如：第三个字母改成 f；把 ale 后面的 e 改成 f；去掉最后一个字母；后缀换成 163；名字改成李四）。只改要求的地方，其余原样保留。\n"
+            + "  「第几个字母」按 @ 前面部分从左往右数，数字和符号也算一位；用给出的逐位编号定位，不要自己重新数。\n"
+            + "  「ALE 后面那个 E」「ALE 的 E」：如果 ALE 本身以 E 结尾，指的就是 ALE 里这个 E；字母不分大小写。\n"
+            + "  要求有歧义（如有两个 l 不知道改哪个）就在 problem 里问清楚，name 和 email 原样照抄。";
+
+    /** Turns a spoken "添加联系人…" (or a spoken change to the current one) into a name and an address. */
+    static JSONObject understandContact(Store store, String text, String name, String email) throws Exception {
+        StringBuilder user = new StringBuilder();
+        if (name != null && (!name.isEmpty() || !email.isEmpty())) {
+            user.append("当前联系人：").append(new JSONObject().put("name", name).put("email", email)).append('\n');
+            String local = email.contains("@") ? email.substring(0, email.indexOf('@')) : email;
+            user.append("@ 前面逐位编号：");
+            for (int i = 0; i < local.length(); i++) user.append(i + 1).append('=').append(local.charAt(i)).append(' ');
+            user.append("\n用户要求修改：").append(text);
+        } else {
+            user.append("用户说：").append(text);
+        }
+        JSONObject r = extractJson(messageText(ask(store, CONTACT_PROMPT, user.toString())));
+        String newName = cut(clean(r.opt("name")), 30);
+        String newMail = clean(r.opt("email")).toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+        newMail = cut(newMail, 120);
+        String problem = clean(r.opt("problem"));
+        boolean valid = Store.EMAIL.matcher(newMail).matches() && newMail.matches("^[a-z0-9._%+\\-]+@[a-z0-9\\-]+(\\.[a-z0-9\\-]+)+$");
+        if (problem.isEmpty() && newName.isEmpty()) problem = "没听到名字，请说「添加联系人，名字，邮箱……」";
+        if (problem.isEmpty() && !valid) problem = newMail.contains("@") ? "邮箱格式不对，请点修改" : "没听到是哪个邮箱，QQ、163 还是 Gmail？";
+        // valid = can be saved as it is; a question about a further change does not make it unsavable.
+        return new JSONObject().put("name", newName).put("email", newMail).put("valid", valid && !newName.isEmpty())
+                .put("problem", problem.isEmpty() ? JSONObject.NULL : cut(problem, 60));
+    }
+
     /** One JSON-mode chat request with the user's AI settings; falls back to plain mode if JSON mode is refused. */
     private static JSONObject ask(Store store, String system, String user) throws Exception {
         JSONObject req = new JSONObject();

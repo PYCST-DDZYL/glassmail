@@ -201,6 +201,17 @@ final class Server {
                 json(out, 200, contactsJson());
                 return;
             }
+            if (path.equals("/api/contacts/understand")) {
+                String text = data.optString("text", "").trim();
+                if (text.isEmpty()) throw new HttpError(400, "empty", "没听到内容");
+                if (text.length() > 400) text = text.substring(0, 400);
+                try {
+                    json(out, 200, Drafter.understandContact(store, text, data.optString("name", ""), data.optString("email", "")));
+                } catch (Drafter.DraftError e) {
+                    throw new HttpError(422, "ai", e.getMessage());
+                }
+                return;
+            }
             if (path.equals("/api/contacts/remove")) {
                 if (store.mailOf(data.optString("name")) == null) throw new HttpError(404, "unknown_contact", "通讯录里没有这个人");
                 store.removeContact(data.optString("name"));
