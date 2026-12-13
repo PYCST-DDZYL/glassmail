@@ -3,6 +3,7 @@ package org.glassmail.local;
 import android.app.Activity;
 import android.graphics.Color;
 import android.net.Uri;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,13 +32,26 @@ public class MainActivity extends Activity {
         label.setGravity(Gravity.CENTER);
         label.setPadding(24, 24, 24, 24);
         setContentView(label);
-        String nonce = getIntent().getStringExtra("setup_nonce");
+        takeSetupNonce(getIntent());
+        MailService.start(this);
+        refresh();
+    }
+
+    // Setup run again while this screen is still open in the background: the code arrives here.
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        takeSetupNonce(intent);
+        MailService.start(this);
+        refresh();
+    }
+
+    private void takeSetupNonce(Intent intent) {
+        String nonce = intent == null ? null : intent.getStringExtra("setup_nonce");
         if (nonce != null && nonce.matches("[A-Za-z0-9]{16,64}")) {
             Store.get(this).setSetupNonce(nonce);
             setupMode = true;
         }
-        MailService.start(this);
-        refresh();
     }
 
     @Override protected void onResume() {

@@ -6,8 +6,6 @@ import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, C
 import {parseContactCommand} from '../../lib/contacts.js';
 import {encodeQr} from '../../lib/qr.js';
 
-// Which of the three header steps (说 / 看 / 发) is lit.
-const STEP = {idle: 1, recording: 1, working: 2, pick: 2, draft: 2, editing: 2, revising: 2, countdown: 3, sending: 3, sent: 3};
 // Said while editing: go back one version, no AI needed.
 const UNDO = /^(撤销|撤回|改回去|改回来|还原|恢复原样|回到上一步|上一步|上一个版本)/;
 const QR_PX = 164;      // canvas size on the 联系人 screen
@@ -32,7 +30,7 @@ function clear(id) { if (id !== undefined && id !== null) clearTimeout(id); }
 
 export default {
   data: {
-    phase: 'idle', step: 1, status: '就绪', mode: '',
+    phase: 'idle', status: '就绪', mode: '',
     actions: [], focus: 0, level: 0, scrollTop: 0, heard: '', engine: '',
     count: 0, pickHint: '', notice: '', phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '',
     newAction: '', newName: '', newEmail: '', saving: false,
@@ -87,7 +85,7 @@ export default {
   listening() { return this.data.phase === 'recording' || this.data.phase === 'editing'; },
 
   go(phase, patch = {}) {
-    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, step: STEP[phase] || 0, notice: '', ...patch});
+    this.setData({phase, status: statusFor(phase), actions: actionsFor(phase), focus: 0, notice: '', ...patch});
   },
   fail(message, heard = '') {
     this.go('error', {message, heard});

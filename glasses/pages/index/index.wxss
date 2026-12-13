@@ -7,13 +7,6 @@
 .title {font-size:19px;font-weight:700;line-height:26px;white-space:nowrap;}
 .mode {margin-left:8px;font-size:12px;line-height:18px;padding:0 7px;border:1px solid #8a8a8a;border-radius:9px;color:#bdbdbd;white-space:nowrap;}
 
-.steps {display:flex;flex-direction:row;align-items:center;}
-.step {display:flex;flex-direction:row;align-items:center;}
-.step-num {width:20px;height:20px;border-radius:10px;border:1px solid #5a5a5a;box-sizing:border-box;font-size:12px;line-height:18px;text-align:center;color:#6a6a6a;}
-.step-name {margin-left:4px;font-size:14px;line-height:20px;color:#6a6a6a;}
-.num-on {background-color:#ffffff;border:1px solid #ffffff;color:#000000;font-weight:700;}
-.name-on {color:#ffffff;font-weight:600;}
-.step-line {width:12px;height:1px;margin:0 6px;background-color:#4a4a4a;}
 
 /* body */
 .body {height:252px;flex-shrink:0;}
