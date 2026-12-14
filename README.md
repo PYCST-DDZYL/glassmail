@@ -27,7 +27,7 @@
 - **加联系人**：单击「说话」，说「添加联系人，张三，邮箱 Z H A N G 艾特 163 点 com」，看清后选「保存」。说错了就选「修改」，比如说「第三个字母改成 E」。
 
 **安装（不用懂电脑，大约 5 分钟）**
-1. 下载安装包 `GlassMail眼镜邮件-版本号.zip`（在本页右侧的 Releases 里），右键「全部解压」。
+1. 到 [Releases 页面](https://github.com/PYCST-DDZYL/glassmail/releases/latest) 下载 `GlassMail-版本号.zip`（一键安装包），右键「全部解压」。
 2. 用开发者数据线（磁吸头）把眼镜连到电脑；在手机乐奇 App 里打开「眼镜 ADB 调试」。
 3. Windows 双击「双击安装（Windows）.bat」，Mac 双击「双击安装（Mac）.command」。
 4. 跟着窗口提示填两样东西，窗口里会告诉你去哪里拿，还能直接帮你打开网页：

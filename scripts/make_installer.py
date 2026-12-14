@@ -71,7 +71,7 @@ def main():
     shutil.copy2(ROOT / 'installer' / 'mac.command', stage / '双击安装（Mac）.command')
     shutil.copy2(ROOT / 'installer' / 'readme.txt', stage / '先看我.txt')
 
-    zpath = out / f'GlassMail眼镜邮件-{version}.zip'
+    zpath = out / f'GlassMail-{version}.zip'  # ASCII: GitHub drops Chinese characters from release file names
     with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for f in sorted(stage.rglob('*')):
             if f.is_dir():
