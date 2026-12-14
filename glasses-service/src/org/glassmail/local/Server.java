@@ -28,7 +28,7 @@ import java.util.concurrent.Executors;
  */
 final class Server {
     static final int PORT = 8788;
-    static final String VERSION = "0.3.0-local";
+    static final String VERSION = "0.4.0-local";
     private static final String TAG = "GlassMail";
     private static final long DRAFT_TTL = 15 * 60 * 1000L;
     private static final int SENDS_PER_HOUR = 30;
@@ -241,6 +241,13 @@ final class Server {
 
     private JSONObject setup(JSONObject in) throws Exception {
         if (!store.takeSetupNonce(in.optString("nonce"))) throw new HttpError(403, "bad_nonce", "设置码不对或已过期，请重新运行设置脚本");
+        // The installer asks first what is set already (never the password or key).
+        if (in.optBoolean("status_only", false)) {
+            return new JSONObject().put("configured", store.configured()).put("smtp_user", store.get("smtp_user"))
+                    .put("smtp_host", store.get("smtp_host")).put("ai_base", store.get("ai_base"))
+                    .put("ai_model", store.get("ai_model")).put("from_name", store.get("from_name"))
+                    .put("contacts", new JSONArray(store.names()));
+        }
         try {
             store.applySetup(in);
         } catch (IllegalArgumentException e) {
@@ -265,7 +272,7 @@ final class Server {
             if (!(c instanceof String) || store.mailOf((String) c) == null) throw new HttpError(400, "unknown_contact", "通讯录里没有这个人");
             picked = (String) c;
         }
-        if (store.names().isEmpty()) throw new HttpError(422, "no_contacts", "通讯录是空的，先用手机添加联系人");
+        if (store.names().isEmpty()) throw new HttpError(422, "no_contacts", "通讯录是空的，先说「添加联系人」加一个人");
         JSONObject r;
         try {
             r = Drafter.draft(store, text, picked);

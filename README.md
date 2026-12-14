@@ -26,19 +26,28 @@
 - **改信**：在草稿界面选「修改」，说「最后加一句谢谢」。说「撤销」回到上一版。
 - **加联系人**：单击「说话」，说「添加联系人，张三，邮箱 Z H A N G 艾特 163 点 com」，看清后选「保存」。说错了就选「修改」，比如说「第三个字母改成 E」。
 
-**每个人自己准备（只需一次）**
-1. 自己的邮箱，以及它的 SMTP 授权码或应用专用密码。QQ、163、Gmail、Outlook 都可以。
-2. 自己的 AI Key，任选一家：DeepSeek、智谱、Kimi、MiniMax、通义千问、OpenCode Go，或其他兼容 OpenAI 接口的服务。
-3. 一台装好 adb、Rokid `aix`、Android SDK 和 JDK 17 的电脑，只在安装时用。
+**安装（不用懂电脑，大约 5 分钟）**
+1. 下载安装包 `GlassMail眼镜邮件-版本号.zip`（在本页右侧的 Releases 里），右键「全部解压」。
+2. 用开发者数据线（磁吸头）把眼镜连到电脑；在手机乐奇 App 里打开「眼镜 ADB 调试」。
+3. Windows 双击「双击安装（Windows）.bat」，Mac 双击「双击安装（Mac）.command」。
+4. 跟着窗口提示填两样东西，窗口里会告诉你去哪里拿，还能直接帮你打开网页：
+   - **邮箱授权码**：推荐 QQ 邮箱或 163 邮箱。要填的是开启 SMTP 服务后得到的授权码，不是登录密码。
+   - **AI 的 API Key**：推荐 DeepSeek，国内直连，充几块钱能用很久。也可以选智谱、Kimi、通义千问、MiniMax 或 OpenCode。
+5. 工具会当场测试邮箱登录和 AI，通过后眼镜上直接打开邮件助手，就可以拔线了。以后要换邮箱或 AI，再双击一次即可。
 
-**安装**：眼镜用 USB 连电脑，运行下面两条命令。
+Outlook / Hotmail 邮箱暂时用不了：微软已经不允许第三方软件用密码发信。
+
+<details><summary>开发者：从源码构建安装包</summary>
+
+需要 Android SDK、JDK 17、Python 3 和 Rokid `aix`（`npm install -g @yodaos-pkg/aix-cli`）。
 
 ```
 python scripts/build_glasses_service.py --sdk <Android SDK 目录> --jdk <JDK 17 目录>
-python scripts/setup_local.py --serial <眼镜序列号>
+python scripts/make_installer.py --win-adb <platform-tools 目录> --mac-adb-arm64 <adb> --mac-adb-intel <adb>
 ```
 
-脚本会把应用装到眼镜上，然后问你邮箱、授权码（输入时不显示）和 AI Key，并测试一次邮箱登录和 AI。测试通过后就可以拔线。以后要改设置，再运行一次即可。
+生成的压缩包在 `dist/`。也可以不打包，直接用 `python scripts/setup_local.py --serial <眼镜序列号>` 安装和设置。
+</details>
 
 **联网**：眼镜连上 Wi-Fi 或手机热点就能用。语音识别用眼镜自带的；起草和修改调用你填的 AI；发信时眼镜直接连你的邮箱服务器。在国内使用 Gmail 或境外 AI，需要眼镜所在的网络能访问境外服务。用 QQ、163 邮箱加国内 AI 最稳。
 

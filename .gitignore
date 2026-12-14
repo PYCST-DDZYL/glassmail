@@ -19,3 +19,4 @@ node_modules/
 build/
 glasses-service/release.keystore
 scripts/set_ai.ps1
+dist/

@@ -64,7 +64,7 @@ export function parseContactCommand(text) {
   }
   const name = cleanName(rest.slice(0, cut));
   if (!name) return {action: 'add', problem: '没听清联系人的名字，请这样说：添加联系人，张三，QQ 号 12345678'};
-  if (!email) return {action: 'add', name, problem: '没听清邮箱。QQ 邮箱可以直接说 QQ 号；其他邮箱建议用手机添加'};
+  if (!email) return {action: 'add', name, problem: '没听清邮箱。QQ 邮箱可以直接说 QQ 号；其他邮箱请一个字母一个字母地念'};
   return {action: 'add', name, email};
 }
 

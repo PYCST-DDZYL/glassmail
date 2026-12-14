@@ -14,7 +14,8 @@ Once installed, the glasses do the speech recognition, AI drafting and sending o
 
 - **Start**: say 「乐奇，打开邮件助手」 (“open the mail assistant”) to the glasses to open the mail screen.
 - **Each user brings their own**: a mail account with an SMTP app password, and an AI key (DeepSeek, Zhipu, Kimi, MiniMax, Qwen, OpenCode Go, or any OpenAI-compatible service).
-- **Install once over USB**: `python scripts/build_glasses_service.py --sdk <SDK> --jdk <JDK 17>`, then `python scripts/setup_local.py --serial <SERIAL>`. Unplug when the mail and AI checks pass.
+- **Install once over USB**: download the installer zip from Releases, unzip, connect the glasses with the developer cable and double-click the Windows `.bat` or Mac `.command`. It asks for the mail app password and AI key, tests both, and opens the mail page. To build the zip yourself: `scripts/build_glasses_service.py`, then `scripts/make_installer.py`.
+- **Outlook / Hotmail** cannot be used: Microsoft no longer lets third-party apps send with a password.
 - **Privacy**: the password, AI key and contacts stay in the app's private storage on the glasses, with Android backup disabled. The service only accepts connections from the glasses themselves, and every request needs the token created at setup. GlassMail only sends mail; it never reads your inbox.
 
 The rest of this page covers the computer-server edition.
