@@ -253,6 +253,7 @@ final class Server {
         } catch (IllegalArgumentException e) {
             throw new HttpError(400, "bad_setup", e.getMessage());
         }
+        store.endSetup();
         JSONObject checks = new JSONObject();
         try { Mailer.send(store, null, null, null, null); checks.put("mail", "ok"); } catch (Exception e) { checks.put("mail", e.getMessage()); }
         try { Drafter.check(store); checks.put("ai", "ok"); } catch (Exception e) { checks.put("ai", e.getMessage()); }

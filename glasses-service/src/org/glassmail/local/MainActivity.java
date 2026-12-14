@@ -25,8 +25,9 @@ public class MainActivity extends Activity {
         label.setGravity(Gravity.CENTER);
         label.setPadding(24, 24, 24, 24);
         setContentView(label);
-        takeSetupNonce(getIntent());
         MailService.start(this);
+        if (getIntent() != null && getIntent().getBooleanExtra("setup_done", false)) { finish(); return; }
+        takeSetupNonce(getIntent());
         refresh();
     }
 
@@ -34,6 +35,8 @@ public class MainActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        // The installer is done: close this screen so it is not left showing 「设置中」.
+        if (intent != null && intent.getBooleanExtra("setup_done", false)) { finish(); return; }
         takeSetupNonce(intent);
         MailService.start(this);
         refresh();
@@ -54,6 +57,7 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         Store store = Store.get(this);
+        if (setupMode && !store.setupPending()) setupMode = false;   // saved, or the code ran out
         if (setupMode) {
             label.setText("GlassMail 设置中\n\n请在电脑上按提示填写");
             return;

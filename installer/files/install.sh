@@ -209,7 +209,7 @@ fi
 if [ $DRYRUN = 1 ]; then
   echo; echo "（试运行：以下内容不会写进眼镜；授权码和 Key 只显示位数）"
   body | sed -E 's/("smtp_pass":")[^"]*/\1***/; s/("ai_key":")[^"]*/\1***/'; echo
-  echo "授权码 ${#M_PASS} 位，Key ${#A_KEY} 位"; unforward; finish 0
+  echo "授权码 ${#M_PASS} 位，Key ${#A_KEY} 位"; unforward; adbq shell am start -n $PKG/.MainActivity --ez setup_done true >/dev/null; finish 0
 fi
 while true; do
   echo; echo "正在保存到眼镜并测试邮箱登录和 AI（最多一分钟）……"
@@ -224,10 +224,11 @@ while true; do
     [ "$ai" != ok ] && yellow "AI 没通过：Key 复制不全、账户没余额，或选了境外 AI 但眼镜访问不了境外网络（换 DeepSeek）。"
   fi
   echo "  1 = 重填邮箱   2 = 重填 AI   3 = 再测一次   直接回车 = 先这样，退出"
-  case "$(ask "输入数字")" in 1) ask_mail;; 2) ask_ai;; 3) ;; *) unforward; yellow "改好后重新双击安装即可。"; finish 1;; esac
+  case "$(ask "输入数字")" in 1) ask_mail;; 2) ask_ai;; 3) ;; *) unforward; adbq shell am start -n $PKG/.MainActivity --ez setup_done true >/dev/null; yellow "改好后重新双击安装即可。"; finish 1;; esac
 done
 unforward
 TOKEN="$(jget "$r" token)"
+adbq shell am start -n $PKG/.MainActivity --ez setup_done true >/dev/null  # 关掉眼镜上「设置中」的画面
 
 cyan "第 4 步：打开邮件助手"
 tmp="$(mktemp)"

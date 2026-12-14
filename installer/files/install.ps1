@@ -383,7 +383,7 @@ if ($DryRun) {
     foreach ($k in @("smtp_pass", "ai_key")) { if ($show[$k]) { $show[$k] = "（已填，$($show[$k].Length) 位）" } }
     Say ""; Say "（试运行：以下内容不会写进眼镜）" DarkGray
     Say ($show | ConvertTo-Json -Depth 6) DarkGray
-    Stop-SetupSession; Finish 0
+    Stop-SetupSession; [void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity", "--ez", "setup_done", "true")); Finish 0
 }
 
 # 保存并测试；哪一项没通过，就只重填那一项
@@ -420,9 +420,11 @@ while ($true) {
     if ($p -eq "1") { Merge $change (Ask-Mail $current) }
     elseif ($p -eq "2") { Merge $change (Ask-AI $current) }
     elseif ($p -eq "3") { }
-    else { Stop-SetupSession; Say "设置已保存，但还有一项没通过。改好后重新双击安装即可（软件不会重复安装）。" Yellow; Finish 1 }
+    else { Stop-SetupSession; [void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity", "--ez", "setup_done", "true")); Say "设置已保存，但还有一项没通过。改好后重新双击安装即可（软件不会重复安装）。" Yellow; Finish 1 }
 }
 Stop-SetupSession
+# 关掉眼镜上「设置中」的画面
+[void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity", "--ez", "setup_done", "true"))
 
 # ---------- 4. 打开邮件页面 ----------
 Title "第 4 步：打开邮件助手"

@@ -122,6 +122,9 @@ final class Store {
         boolean ok = setupNonce != null && System.currentTimeMillis() < setupNonceUntil && same(setupNonce, nonce);
         return ok;
     }
+    /** Setup finished: the code is spent and the glasses screen leaves 「设置中」. */
+    synchronized void endSetup() { setupNonce = null; setupNonceUntil = 0; }
+    synchronized boolean setupPending() { return setupNonce != null && System.currentTimeMillis() < setupNonceUntil; }
 
     // ---- contacts -----------------------------------------------------------
     synchronized Map<String, String> contacts() { return new LinkedHashMap<>(contacts); }
