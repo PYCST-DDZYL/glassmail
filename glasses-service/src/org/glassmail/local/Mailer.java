@@ -13,6 +13,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.UUID;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -25,6 +26,18 @@ final class Mailer {
     private BufferedReader in;
     private OutputStream out;
 
+    /** TLS over an open connection, checked against the mail server's own name, so a fake
+     *  server on a public Wi-Fi cannot take the password with some other valid certificate. */
+    private static Socket secure(SSLSocketFactory ssl, Socket plain, String host, int port) throws java.io.IOException, SendError {
+        SSLSocket t = (SSLSocket) ssl.createSocket(plain, host, port, true);
+        t.startHandshake();
+        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, t.getSession())) {
+            try { t.close(); } catch (java.io.IOException ignored) { /* closing anyway */ }
+            throw new SendError("邮箱服务器的证书和地址对不上，可能网络不安全，已停止发送");
+        }
+        return t;
+    }
+
     /** Logs in and sends; with {@code to == null} only checks the login. Returns the Message-ID. */
     static String send(Store s, String to, String toName, String subject, String body) throws SendError {
         String host = s.get("smtp_host");
@@ -34,22 +47,16 @@ final class Mailer {
         Socket socket = null;
         try {
             SSLSocketFactory ssl = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            if (port == 465) {
-                socket = ssl.createSocket();
-                socket.connect(new InetSocketAddress(host, port), 15000);
-                ((SSLSocket) socket).startHandshake();
-            } else {
-                socket = new Socket();
-                socket.connect(new InetSocketAddress(host, port), 15000);
-            }
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(host, port), 15000);
+            if (port == 465) socket = secure(ssl, socket, host, port);
             socket.setSoTimeout(30000);
             m.attach(socket);
             m.expect(220);
             m.cmd("EHLO glassmail.local", 250);
             if (port != 465) {
                 m.cmd("STARTTLS", 220);
-                socket = ssl.createSocket(socket, host, port, true);
-                ((SSLSocket) socket).startHandshake();
+                socket = secure(ssl, socket, host, port);
                 m.attach(socket);
                 m.cmd("EHLO glassmail.local", 250);
             }

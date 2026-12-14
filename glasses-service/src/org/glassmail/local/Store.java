@@ -87,7 +87,10 @@ final class Store {
         if (in.has("ai_extra")) next.put("ai_extra", in.optJSONObject("ai_extra") == null ? new JSONObject() : in.optJSONObject("ai_extra"));
         if (next.optString("token", "").isEmpty() || in.optBoolean("new_token", false)) next.put("token", newToken());
         if (!EMAIL.matcher(next.optString("smtp_user", "")).matches()) throw new IllegalArgumentException("邮箱地址不对");
-        if (!next.optString("ai_base", "").matches("^https?://.+")) throw new IllegalArgumentException("AI 地址要以 https:// 开头");
+        String base = next.optString("ai_base", "");
+        // Plain http only to this device (a computer AI reached over USB); anything else must be https.
+        if (!base.matches("^https://.+") && !base.matches("^http://(127\\.0\\.0\\.1|localhost)(:\\d+)?(/.*)?$"))
+            throw new IllegalArgumentException("AI 地址要以 https:// 开头");
         config = next;
         writeJson(configFile, config);
         JSONObject add = in.optJSONObject("contacts");

@@ -442,7 +442,7 @@ export default {
   cancelDraft() { this.dropDraft(); this._gen++; this.go('idle', {message: ''}); },
 
   runAction(id) {
-    trace('action', {id});
+    trace('action', {id: id.startsWith('pick:') ? 'pick' : id});   // no contact names in the log
     if (id === 'send') this.send();
     else if (id === 'talk' || id === 'redo') this.startRecording();
     else if (id === 'cancel') this.cancelDraft();
