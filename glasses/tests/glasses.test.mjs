@@ -5,7 +5,6 @@ import {readFileSync} from 'node:fs';
 import {readConfig, createApi, CONFIG_KEY} from '../lib/api.js';
 import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS} from '../lib/flow.js';
 import {parseContactCommand, spokenEmail} from '../lib/contacts.js';
-import {encodeQr} from '../lib/qr.js';
 import {createNativeAsr, readResults} from '../lib/native-asr.js';
 
 const TOKEN = 'gm_' + 'a'.repeat(43);
@@ -171,7 +170,7 @@ function page({fetchImpl, Recognizer = null, config = {}}) {
   const sandbox = {
     wx: storage({[CONFIG_KEY]: {server: 'http://s', token: TOKEN, ...config}}), fetch: fetchImpl, console: {log() {}},
     createVoiceInput: () => voice,
-    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS, parseContactCommand, encodeQr,
+    createNativeAsr: (opts) => createNativeAsr({...opts, g: Recognizer ? {SpeechRecognition: Recognizer} : {}}), readConfig, createApi, actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS, parseContactCommand,
     setTimeout(fn) { const id = ++next; timers.set(id, fn); return id; }, clearTimeout(id) { timers.delete(id); }, Date,
   };
   vm.runInNewContext(source, sandbox);
@@ -358,15 +357,6 @@ test('voice address-book commands are parsed on the glasses', () => {
   assert.equal(spokenEmail('Wang 点 Li at gmail 点 com'), 'wang.li@gmail.com');
 });
 
-test('QR encoder: right size for a local address, finder patterns in the corners', () => {
-  const m = encodeQr('http://192.168.43.201:8788/m?pin=000123');
-  assert.equal(m.length, 29);
-  for (const [x, y] of [[0, 0], [22, 0], [0, 22]]) {
-    assert.equal(m[y][x], true); assert.equal(m[y + 1][x + 1], false); assert.equal(m[y + 3][x + 3], true);
-  }
-  assert.throws(() => encodeQr('x'.repeat(200)));
-});
-
 test('picker puts the suggested person first and shows mail domains', () => {
   const list = [{name: '张三', email: 'a@qq.com'}, {name: '张珊', email: 'b@163.com'}];
   assert.deepEqual(pickActions(list, '张珊').map((a) => a.label), ['张珊 · 163.com', '张三 · qq.com', '重说', '取消']);
@@ -429,20 +419,21 @@ test('voice: add a contact -> confirm screen -> saved; remove checks the name ex
   assert.equal(p.data.phase, 'contact'); assert.equal(p.data.actions[0].label, '删除');
 });
 
-test('联系人 screen shows the phone address and what the phone just added', async () => {
-  let rev = 1; const entries = [{name: '我自己', email: 'me@example.com'}];
+test('联系人 screen lists the address book; no phone page, address or PIN', async () => {
+  const urls = []; const entries = [{name: '我自己', email: 'me@example.com'}, {name: '张三', email: 'a@example.com'}, {name: 'B', email: 'b@example.com'}, {name: 'C', email: 'c@example.com'}, {name: 'D', email: 'd@example.com'}];
   const p = page({fetchImpl: async (url) => {
-    if (url.endsWith('/api/phone')) return response(200, {url: 'http://10.0.0.2:8788/m', pin: '123456', link: 'http://10.0.0.2:8788/m?pin=123456'});
-    if (url.endsWith('/api/contacts')) return response(200, {contacts: entries.map((e) => e.name), entries, rev, last: {action: 'add', name: entries.at(-1).name}});
+    urls.push(url);
+    if (url.endsWith('/api/contacts')) return response(200, {contacts: entries.map((e) => e.name), entries, rev: 1});
     return response(200, {ok: true});
   }});
   p.onLoad({}); await flush();
   p.runAction('people'); await flush(); await flush();
   assert.equal(p.data.phase, 'people');
-  assert.equal(p.data.pin, '123456'); assert.equal(p.data.total, 1); assert.equal(p.data.last, null);
-  entries.push({name: '张三', email: 'a@qq.com'}); rev = 2;
-  p.fire(); await flush(); await flush();
-  assert.equal(p.data.total, 2); assert.equal(p.data.last.name, '张三');
+  assert.equal(p.data.total, 5); assert.equal(p.data.people.length, 4); assert.equal(p.data.people[1].email, 'a@example.com');
+  assert.equal(p.data.peopleNote, '');
+  assert.equal(p.data.peopleCount, '通讯录 5 人'); assert.equal(p.data.peopleMore, '还有 1 人');
+  assert.ok(!urls.some((u) => u.includes('/api/phone')));
+  assert.equal(p.timers.size, 0);
   key(p, 'onKeyUp', 'Backspace');
   assert.equal(p.data.phase, 'idle');
 });

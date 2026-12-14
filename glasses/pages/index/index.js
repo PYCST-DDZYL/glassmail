@@ -4,13 +4,11 @@ import {createNativeAsr} from '../../lib/native-asr.js';
 import {readConfig, createApi} from '../../lib/api.js';
 import {actionsFor, statusFor, canRecord, moveFocus, sentMessage, pickActions, COUNTDOWN_SECONDS} from '../../lib/flow.js';
 import {parseContactCommand} from '../../lib/contacts.js';
-import {encodeQr} from '../../lib/qr.js';
 
 // Said while editing: go back one version, no AI needed.
 const VALID_MAIL = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 const UNDO = /^(撤销|撤回|改回去|改回来|还原|恢复原样|回到上一步|上一步|上一个版本)/;
-const QR_PX = 164;      // canvas size on the 联系人 screen
-const POLL_MS = 2000;   // how often the 联系人 screen checks for contacts added from the phone
+const MAX_PEOPLE = 4;   // rows that fit on the 联系人 screen
 
 const PREVIEW = {
   recording: ['recording', {level: 70, heard: '给我自己发邮件，说明天下午三点开会'}],
@@ -20,7 +18,7 @@ const PREVIEW = {
   sent: ['sent', {message: '已发给 我自己'}],
   editing: ['editing', {contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会', body: '明天下午三点有个会议，记得带上电脑。', heard: '在会议后面加一句地点在三楼'}],
   countdown: ['countdown', {count: 5, contact: '我自己', initial: '我', toEmail: 'me@example.com', subject: '明天下午三点开会'}],
-  people: ['people', {phoneUrl: 'http://192.168.1.23:8788/m', pin: '123456', people: [{name: '我自己', email: 'me@example.com', initial: '我'}, {name: '张三', email: '12345678@qq.com', initial: '张'}], total: 2, last: {action: 'add', name: '张三', email: '12345678@qq.com'}}],
+  people: ['people', {people: [{name: '我自己', email: 'me@example.com', initial: '我'}, {name: '张三', email: '12345678@qq.com', initial: '张'}, {name: 'Lucas', email: 'lucas.demo@example.com', initial: 'L'}], total: 3, peopleCount: '通讯录 3 人'}],
   contact: ['contact', {newAction: 'add', initial: 'L', newName: 'Lucas', newEmail: 'lucas.demo@example.com', newLocal: 'l u c a s . d e m o', newDomain: '@example.com'}],
   contactEdit: ['contactEdit', {newAction: 'add', initial: 'L', newName: 'Lucas', newEmail: 'lucas.demo@example.com', newLocal: 'l u c a s . d e m o', newDomain: '@example.com', heard: '把第三个字母改成 k'}],
   done: ['done', {message: '已保存 张三'}],
@@ -34,7 +32,7 @@ export default {
   data: {
     phase: 'idle', status: '就绪', mode: '',
     actions: [], focus: 0, level: 0, scrollTop: 0, heard: '', engine: '',
-    count: 0, pickHint: '', notice: '', phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '',
+    count: 0, pickHint: '', notice: '', people: [], total: 0, peopleCount: '', peopleMore: '', peopleNote: '',
     newAction: '', newName: '', newEmail: '', saving: false,
     contact: '', initial: '', toEmail: '', subject: '', body: '', transcript: '', message: '',
   },
@@ -58,7 +56,6 @@ export default {
     // Design check only: `preview` shows one screen with sample text (no server calls).
     if (typeof params.preview === 'string' && PREVIEW[params.preview]) {
       this._gen++; this.go(...PREVIEW[params.preview]);
-      if (params.preview === 'people') setTimeout(() => this.drawQr('http://192.168.1.23:8788/m?pin=123456'), 100);
       return;
     }
     // Testing without speaking: demoText is "what was said", demoEdit one spoken change applied to the draft.
@@ -76,7 +73,7 @@ export default {
     this._active = false;
     // A send can complete while this page is hidden and shown again later.
     if (this.data.phase !== 'sending') this._gen++;
-    clear(this._tick); clear(this._poll);
+    clear(this._tick);
     // Never let a send go out while the page is not on screen.
     if (this.data.phase === 'countdown') this.go('draft');
     this._voice?.abort();
@@ -325,58 +322,22 @@ export default {
     }
   },
 
-  // ---- 联系人 screen: QR code for the phone page + list that updates live ------
+  // ---- 联系人 screen: who is in the address book (added and removed by voice) --
   async openPeople() {
     const gen = ++this._gen;
-    this.go('people', {phoneUrl: '', pin: '', people: [], total: 0, last: null, peopleNote: '正在读取…'});
-    try {
-      const phone = await this._api.phone();
-      if (gen !== this._gen || this.data.phase !== 'people') return;
-      this.setData({phoneUrl: phone.url || '', pin: phone.pin || '',
-        peopleNote: phone.url ? '' : '眼镜没连 Wi-Fi：连上 Wi-Fi 或手机热点后才能用手机添加'});
-      if (phone.link) setTimeout(() => { if (gen === this._gen) this.drawQr(phone.link); }, 60);
-    } catch (error) {
-      if (gen === this._gen) this.setData({peopleNote: error.message});
-    }
-    this._seenRev = null;
-    this.refreshPeople(gen);
-  },
-  async refreshPeople(gen) {
-    if (gen !== this._gen || this.data.phase !== 'people' || !this._active) return;
+    this.go('people', {people: [], total: 0, peopleCount: '', peopleMore: '', peopleNote: '正在读取…'});
     try {
       const r = await this._api.contacts();
       if (gen !== this._gen || this.data.phase !== 'people') return;
       const entries = Array.isArray(r.entries) ? r.entries : [];
-      const patch = {total: entries.length,
-        people: entries.slice(0, 4).map((e) => ({name: e.name, email: e.email, initial: String(e.name).slice(0, 1)}))};
-      // Show what the phone just added or removed, so the wearer sees it arrive.
-      if (this._seenRev !== null && r.rev !== this._seenRev && r.last && r.last.name) patch.last = r.last;
-      this._seenRev = r.rev;
-      this.setData(patch);
-    } catch (_) { /* keep the screen; try again */ }
-    clear(this._poll);
-    this._poll = setTimeout(() => this.refreshPeople(gen), POLL_MS);
-  },
-  drawQr(link) {
-    try {
-      const m = encodeQr(link);
-      const ctx = wx.createCanvasContext('qr');
-      if (!ctx) return;
-      const quiet = 2, n = m.length + quiet * 2, scale = Math.floor(QR_PX / n), off = Math.floor((QR_PX - scale * n) / 2);
-      const img = ctx.createImageData(QR_PX, QR_PX);
-      const px = img.data;
-      for (let i = 0; i < px.length; i += 4) { px[i] = px[i + 1] = px[i + 2] = 255; px[i + 3] = 255; }
-      for (let y = 0; y < m.length; y++) for (let x = 0; x < m.length; x++) {
-        if (!m[y][x]) continue;
-        for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
-          const k = ((off + (y + quiet) * scale + dy) * QR_PX + off + (x + quiet) * scale + dx) * 4;
-          px[k] = px[k + 1] = px[k + 2] = 0;
-        }
-      }
-      ctx.putImageData(img, 0, 0);
-      trace('qr.drawn', {modules: m.length});
+      const more = entries.length - MAX_PEOPLE;
+      // The count line is created only once it is known: a text that is already on screen
+      // did not refresh on the glasses.
+      this.setData({total: entries.length, peopleCount: '通讯录 ' + entries.length + ' 人', peopleMore: more > 0 ? '还有 ' + more + ' 人' : '',
+        peopleNote: entries.length ? '' : '还没有联系人',
+        people: entries.slice(0, MAX_PEOPLE).map((e) => ({name: e.name, email: e.email, initial: String(e.name).slice(0, 1).toUpperCase()}))});
     } catch (error) {
-      trace('qr.failed', {error: String(error && error.message)});
+      if (gen === this._gen) this.setData({peopleNote: error.message});
     }
   },
 

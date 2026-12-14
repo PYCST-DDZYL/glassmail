@@ -8,6 +8,17 @@ Tap the touchpad, say "email Zhang San that tomorrow's meeting moves to 3 pm", t
 
 <sub>Mock-up rendered on a computer with the app's own styles, not a photo of the glasses. The UI is in Chinese.</sub>
 
+## Glasses-only edition (recommended): no computer needed
+
+Once installed, the glasses do the speech recognition, AI drafting and sending on their own over Wi-Fi or a phone hotspot. No computer and no server of ours is involved.
+
+- **Start**: say 「乐奇，打开邮件助手」 (“open the mail assistant”) to the glasses to open the mail screen.
+- **Each user brings their own**: a mail account with an SMTP app password, and an AI key (DeepSeek, Zhipu, Kimi, MiniMax, Qwen, OpenCode Go, or any OpenAI-compatible service).
+- **Install once over USB**: `python scripts/build_glasses_service.py --sdk <SDK> --jdk <JDK 17>`, then `python scripts/setup_local.py --serial <SERIAL>`. Unplug when the mail and AI checks pass.
+- **Privacy**: the password, AI key and contacts stay in the app's private storage on the glasses, with Android backup disabled. The service only accepts connections from the glasses themselves, and every request needs the token created at setup. GlassMail only sends mail; it never reads your inbox.
+
+The rest of this page covers the computer-server edition.
+
 ## Why it is safe to let it send mail
 
 - AI only drafts; nothing is sent until you tap Send on the glasses. Each draft can be sent once and expires after 15 minutes.

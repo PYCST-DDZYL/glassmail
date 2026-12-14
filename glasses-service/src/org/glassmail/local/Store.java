@@ -46,6 +46,11 @@ final class Store {
         contactsFile = new File(context.getFilesDir(), "contacts.json");
         recentFile = new File(context.getFilesDir(), "recent.json");
         config = readJson(configFile);
+        // Older versions kept a PIN for a phone contacts page that no longer exists.
+        if (config.has("phone_pin")) {
+            config.remove("phone_pin");
+            try { writeJson(configFile, config); } catch (Exception ignored) { /* harmless if it stays */ }
+        }
         JSONObject c = readJson(contactsFile);
         for (Iterator<String> it = c.keys(); it.hasNext(); ) {
             String name = it.next();
@@ -100,12 +105,6 @@ final class Store {
         return "gm_" + android.util.Base64.encodeToString(b, android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
     }
 
-    static String randomDigits(int n) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < n; i++) sb.append(RANDOM.nextInt(10));
-        return sb.toString();
-    }
-
     static boolean same(String a, String b) {
         if (a == null || b == null) return false;
         return java.security.MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
@@ -119,23 +118,6 @@ final class Store {
     synchronized boolean takeSetupNonce(String nonce) {
         boolean ok = setupNonce != null && System.currentTimeMillis() < setupNonceUntil && same(setupNonce, nonce);
         return ok;
-    }
-
-    /** PIN for the phone contacts page; shown only on the glasses screen. Kept across restarts so a
-     *  phone bookmark keeps working; replaced after too many wrong tries. */
-    synchronized String phonePin() {
-        String pin = config.optString("phone_pin", "");
-        if (pin.matches("\\d{6}")) return pin;
-        return newPhonePin();
-    }
-    synchronized String newPhonePin() {
-        String pin = randomDigits(6);
-        try {
-            JSONObject next = new JSONObject(config.toString()).put("phone_pin", pin);
-            writeJson(configFile, next);
-            config = next;
-        } catch (Exception ignored) { /* keep it in memory only */ }
-        return pin;
     }
 
     // ---- contacts -----------------------------------------------------------

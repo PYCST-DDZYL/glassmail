@@ -71,25 +71,15 @@
     </view>
 
     <view ink:if="{{phase === 'people'}}" class="people">
-      <view class="qr-box">
-        <canvas id="qr" width="164" height="164" class="qr"></canvas>
-        <text class="qr-cap">手机扫码添加</text>
+      <text ink:if="{{peopleCount}}" class="small-label">{{peopleCount}}</text>
+      <text ink:if="{{peopleNote}}" class="hint-left">{{peopleNote}}</text>
+      <view ink:for="{{people}}" ink:key="name" class="row">
+        <view class="mini-av"><text class="mini-av-text">{{item.initial}}</text></view>
+        <text class="row-name">{{item.name}}</text>
+        <text class="row-mail">{{item.email}}</text>
       </view>
-      <view class="people-side">
-        <text ink:if="{{peopleNote}}" class="hint-left">{{peopleNote}}</text>
-        <text ink:if="{{phoneUrl}}" class="small-label">扫不了就在手机浏览器打开</text>
-        <text ink:if="{{phoneUrl}}" class="url">{{phoneUrl}}</text>
-        <text ink:if="{{pin}}" class="pin">密码 {{pin}}</text>
-        <view ink:if="{{last}}" class="fresh">
-          <text class="fresh-tag">{{last.action === 'remove' ? '刚删除' : '刚添加'}}</text>
-          <text class="fresh-name">{{last.name}}</text>
-        </view>
-        <text class="small-label">通讯录 {{total}} 人</text>
-        <view ink:for="{{people}}" ink:key="name" class="mini">
-          <view class="mini-av"><text class="mini-av-text">{{item.initial}}</text></view>
-          <text class="mini-name">{{item.name}}</text>
-        </view>
-      </view>
+      <text ink:if="{{peopleMore}}" class="small-label">{{peopleMore}}</text>
+      <text class="people-tip">点「说话」，说「添加联系人」或「删除联系人」</text>
     </view>
 
     <view ink:if="{{phase === 'contact' || phase === 'contactEdit' || phase === 'contactWorking'}}" class="center">

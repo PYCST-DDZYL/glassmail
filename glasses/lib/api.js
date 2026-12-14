@@ -62,7 +62,6 @@ export function createApi({ fetch: fetcher, config, timeoutMs = 75000 }) {
     contacts: () => request('/api/contacts'),
     addContact: (name, email) => request('/api/contacts/add', { name, email }),
     removeContact: (name) => request('/api/contacts/remove', { name }),
-    phone: () => request('/api/phone'),
     draftFromText: (text, contact) => request('/api/draft', contact ? { text, contact } : { text }),
     draftFromVoice: (pcm_base64) => request('/api/draft', { pcm_base64 }),
     send: (draft_id) => request('/api/send', { draft_id }),

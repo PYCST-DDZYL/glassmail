@@ -6,7 +6,7 @@
 Plug the glasses in over USB and answer the questions: your mail address, its app password
 (typed hidden), and an AI service key. Everything is stored only on these glasses; the
 glasses then send mail and call the AI directly over their own Wi-Fi. After this, unplug:
-open GlassMail from the glasses' app list. Contacts are added from a phone on the same Wi-Fi.
+say 「乐奇，打开邮件助手」. Contacts are added by voice on the glasses.
 
 Re-run any time to change settings; leave a password blank to keep the saved one.
 """
@@ -191,8 +191,10 @@ def main():
     try:
         for _ in range(20):
             try:
-                urllib.request.urlopen(f'http://127.0.0.1:{local}/m', timeout=2).read()
+                urllib.request.urlopen(f'http://127.0.0.1:{local}/api/health', timeout=2).read()
                 break
+            except urllib.error.HTTPError:
+                break  # answered (401 without a token): the app is up
             except Exception:
                 time.sleep(0.5)
         print('\n正在保存到眼镜并测试…（最多一分钟）')
@@ -217,7 +219,8 @@ def main():
         os.remove(path)
     ok = checks.get('mail') == 'ok' and checks.get('ai') == 'ok'
     print('\n' + ('设置完成，可以拔掉 USB 线了。' if ok else '已保存，但上面有一项没通过，改好后再运行一次本脚本。'))
-    print('以后：对眼镜说「乐奇，打开邮件助手」，或在应用列表里点它。加联系人：在邮件助手里选「联系人」，手机（和眼镜连同一个 Wi-Fi 或热点）扫码添加；QQ 邮箱也可以直接说「添加联系人，张三，QQ 号 12345678」。')
+    print('以后：对眼镜说「乐奇，打开邮件助手」，进入写邮件界面。眼镜连上 Wi-Fi 或手机热点就能用，不用再插电脑。')
+    print('加联系人：单击「说话」，说「添加联系人，张三，邮箱 Z H A N G 艾特 163 点 com」，看清后选「保存」。')
 
 
 if __name__ == '__main__':

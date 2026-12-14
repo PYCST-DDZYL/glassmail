@@ -73,22 +73,15 @@
 .card-wide {width:400px;margin-top:10px;margin-bottom:4px;text-align:left;}
 
 /* contacts screen */
-.people {height:228px;display:flex;flex-direction:row;align-items:flex-start;}
-.qr-box {width:176px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;}
-.qr {width:164px;height:164px;border-radius:8px;}
-.qr-cap {margin-top:6px;font-size:14px;line-height:20px;font-weight:600;}
-.people-side {flex:1;margin-left:14px;display:flex;flex-direction:column;}
+.people {height:228px;width:456px;display:flex;flex-direction:column;align-items:flex-start;}
 .hint-left {font-size:14px;line-height:20px;color:#bdbdbd;word-break:break-all;}
 .small-label {display:block;margin-top:6px;font-size:12px;line-height:16px;color:#8a8a8a;}
-.url {display:block;font-size:15px;line-height:21px;font-weight:600;word-break:break-all;}
-.pin {display:block;font-size:15px;line-height:21px;}
-.fresh {margin-top:8px;display:flex;flex-direction:row;align-items:center;padding:4px 8px;border-radius:8px;background-color:#ffffff;}
-.fresh-tag {font-size:12px;line-height:18px;color:#000000;margin-right:6px;}
-.fresh-name {font-size:15px;line-height:20px;font-weight:700;color:#000000;}
-.mini {margin-top:5px;display:flex;flex-direction:row;align-items:center;}
-.mini-av {width:22px;height:22px;border-radius:11px;background-color:#ffffff;display:flex;align-items:center;justify-content:center;margin-right:8px;}
-.mini-av-text {font-size:12px;line-height:16px;font-weight:700;color:#000000;}
-.mini-name {font-size:15px;line-height:20px;}
+.row {margin-top:8px;width:456px;display:flex;flex-direction:row;align-items:center;}
+.mini-av {width:26px;height:26px;border-radius:13px;background-color:#ffffff;display:flex;align-items:center;justify-content:center;margin-right:10px;flex-shrink:0;}
+.mini-av-text {font-size:13px;line-height:18px;font-weight:700;color:#000000;}
+.row-name {font-size:17px;line-height:24px;font-weight:700;margin-right:10px;flex-shrink:0;}
+.row-mail {flex:1;font-size:14px;line-height:20px;color:#8a8a8a;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.people-tip {display:block;margin-top:12px;font-size:14px;line-height:20px;color:#bdbdbd;}
 .pick-hint {display:block;font-size:15px;line-height:22px;font-weight:600;}
 
 /* add-contact confirm */

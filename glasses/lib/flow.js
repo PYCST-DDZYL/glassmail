@@ -2,7 +2,7 @@
 // without the glasses runtime.
 //   idle -> recording -> working -> draft -> countdown (5 s, cancel) -> sending -> sent
 //                                       \-> (cancel) idle          any -> error
-//   idle -> people (QR code + live contact list)    voice "添加联系人…" -> contact -> done
+//   idle -> people (contact list)    voice "添加联系人…" -> contact -> done
 export const PHASES = ['idle', 'recording', 'working', 'pick', 'draft', 'editing', 'revising', 'contactEdit', 'contactWorking', 'countdown', 'sending', 'sent', 'error', 'people', 'contact', 'done'];
 export const COUNTDOWN_SECONDS = 5;
 

@@ -9,26 +9,22 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.Inet4Address;
 import java.net.InetAddress;
-import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * The GlassMail API (same as the computer server) on 127.0.0.1:8788 for the glasses page,
- * plus a small contacts page for a phone on the same Wi-Fi, protected by a PIN that only
- * the glasses screen shows.
+ * The GlassMail API (same as the computer server) on 127.0.0.1:8788 for the glasses page.
+ * It listens on the loopback address only: nothing on the Wi-Fi (or any other network)
+ * can reach it, and every /api call also needs the token that setup put on the glasses.
  */
 final class Server {
     static final int PORT = 8788;
@@ -40,7 +36,6 @@ final class Server {
     private final Store store;
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private ServerSocket socket;
-    private int wrongPins;
     private final Map<String, Draft> drafts = Collections.synchronizedMap(new HashMap<String, Draft>());
     private final ArrayDeque<Long> sends = new ArrayDeque<>();
 
@@ -62,7 +57,7 @@ final class Server {
         if (socket != null) return;
         socket = new ServerSocket();
         socket.setReuseAddress(true);
-        socket.bind(new java.net.InetSocketAddress(PORT), 50);
+        socket.bind(new java.net.InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), PORT), 50);  // IPv4 loopback: what the page calls
         Thread t = new Thread(() -> {
             while (!socket.isClosed()) {
                 try {
@@ -158,7 +153,7 @@ final class Server {
     private void route(OutputStream out, String method, String path, String query, Map<String, String> headers, byte[] body, boolean remote) throws java.io.IOException {
         try {
             if (method.equals("OPTIONS")) { send(out, 204, "text/plain", new byte[0]); return; }
-            if (path.equals("/m") || path.equals("/m/")) { phonePage(out, method, query, body); return; }
+            if (remote) throw new HttpError(403, "forbidden", "只接受眼镜自己的访问");
             if (path.equals("/setup")) {
                 if (remote) throw new HttpError(403, "forbidden", "只能在电脑上通过 USB 设置");
                 json(out, 200, setup(parse(body)));
@@ -178,13 +173,6 @@ final class Server {
             }
             if (method.equals("GET") && path.equals("/api/contacts")) {
                 json(out, 200, contactsJson());
-                return;
-            }
-            if (method.equals("GET") && path.equals("/api/phone")) {
-                String ip = wifiAddress();
-                String url = ip == null ? "" : "http://" + ip + ":" + PORT + "/m";
-                String pin = store.phonePin();
-                json(out, 200, new JSONObject().put("url", url).put("pin", pin).put("link", url.isEmpty() ? "" : url + "?pin=" + pin));
                 return;
             }
             if (!method.equals("POST")) throw new HttpError(405, "method", "方法不对");
@@ -357,92 +345,5 @@ final class Server {
                 if (now - it.next().created > DRAFT_TTL) it.remove();
             }
         }
-    }
-
-    // ---- phone contacts page ------------------------------------------------------
-    private void phonePage(OutputStream out, String method, String query, byte[] body) throws java.io.IOException {
-        Map<String, String> form = new LinkedHashMap<>();
-        // GET /m?pin=123456 (the QR code on the glasses) logs straight in; forms POST the same fields.
-        String raw = method.equals("POST") ? new String(body, StandardCharsets.UTF_8) : query;
-        if (method.equals("POST") || raw.startsWith("pin=")) {
-            for (String pair : raw.split("&")) {
-                int k = pair.indexOf('=');
-                if (k > 0) form.put(URLDecoder.decode(pair.substring(0, k), "UTF-8"), URLDecoder.decode(pair.substring(k + 1), "UTF-8"));
-            }
-        }
-        String given = form.containsKey("pin") ? form.get("pin").trim() : "";
-        String note = "";
-        boolean ok = false;
-        if (!given.isEmpty()) {
-            synchronized (this) {
-                if (Store.same(given, store.phonePin())) { ok = true; wrongPins = 0; }
-                else if (++wrongPins >= 5) { store.newPhonePin(); wrongPins = 0; note = "密码错太多次，眼镜上已换了新密码"; }
-                else note = "密码不对";
-            }
-        }
-        if (ok && method.equals("POST")) {
-            String action = form.containsKey("action") ? form.get("action") : "";
-            try {
-                if (action.equals("add")) { store.putContact(form.get("name"), form.get("email")); note = "已保存：" + form.get("name").trim() + "，眼镜上马上就能用"; }
-                else if (action.equals("delete")) { store.removeContact(form.get("name")); note = "已删除：" + form.get("name"); }
-            } catch (Exception e) {
-                note = e.getMessage();
-            }
-        }
-        StringBuilder h = new StringBuilder();
-        h.append("<!doctype html><html lang=zh><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>")
-                .append("<title>GlassMail 通讯录</title><style>")
-                .append("*{box-sizing:border-box}body{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;margin:0;background:#f4f5f7;color:#111;font-size:16px}")
-                .append(".wrap{max-width:520px;margin:0 auto;padding:18px 14px 40px}h1{font-size:22px;margin:4px 0 2px}.sub{color:#777;font-size:14px;margin:0 0 14px}")
-                .append(".card{background:#fff;border-radius:14px;padding:14px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.06)}")
-                .append("label{display:block;font-size:13px;color:#666;margin:8px 0 4px}input{font-size:17px;padding:12px;width:100%;border:1px solid #ddd;border-radius:10px;background:#fafafa}")
-                .append("button{font-size:17px;padding:12px;width:100%;border:0;border-radius:10px;background:#111;color:#fff;margin-top:12px}")
-                .append(".note{background:#e8f7ee;color:#137a3e;border-radius:10px;padding:10px 12px;margin:10px 0}.bad{background:#fdecec;color:#b42318}")
-                .append("ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #eee}li:first-child{border-top:0}")
-                .append(".av{width:36px;height:36px;border-radius:18px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}")
-                .append(".who{flex:1;min-width:0}.who b{display:block}.who small{color:#777;word-break:break-all}li form{margin:0}li button{width:auto;margin:0;padding:7px 12px;font-size:14px;background:#eee;color:#b42318}")
-                .append("</style><div class=wrap><h1>GlassMail 通讯录</h1><p class=sub>联系人只存在你的眼镜里，不经过任何服务器</p>");
-        if (!note.isEmpty()) h.append("<p class='note").append(ok ? "" : " bad").append("'>").append(esc(note)).append("</p>");
-        if (!ok) {
-            h.append("<div class=card><form method=post><label>输入眼镜上显示的 6 位密码</label><input name=pin inputmode=numeric autocomplete=off autofocus>")
-                    .append("<button>进入</button></form></div>");
-        } else {
-            String p = esc(given);
-            h.append("<div class=card><form method=post><input type=hidden name=pin value='").append(p).append("'><input type=hidden name=action value=add>")
-                    .append("<label>名字（你对眼镜说的叫法，如：老王、我妈）</label><input name=name required maxlength=40 autocomplete=off>")
-                    .append("<label>邮箱</label><input name=email type=email required autocomplete=off placeholder='name@example.com'>")
-                    .append("<button>保存联系人</button></form></div>");
-            Map<String, String> all = store.contacts();
-            h.append("<div class=card><b>已有 ").append(all.size()).append(" 位联系人</b><ul>");
-            for (String n : store.ordered()) {
-                String mail = all.get(n);
-                h.append("<li><span class=av>").append(esc(n.substring(0, n.offsetByCodePoints(0, 1)))).append("</span><span class=who><b>").append(esc(n))
-                        .append("</b><small>").append(esc(mail)).append("</small></span>")
-                        .append("<form method=post onsubmit=\"return confirm('确定删除这个联系人？')\"><input type=hidden name=pin value='").append(p)
-                        .append("'><input type=hidden name=action value=delete><input type=hidden name=name value='").append(esc(n)).append("'><button>删除</button></form></li>");
-            }
-            h.append("</ul></div>");
-        }
-        h.append("</div>");
-        send(out, 200, "text/html; charset=utf-8", h.toString().getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static String esc(String s) {
-        if (s == null) return "";
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace("\"", "&quot;");
-    }
-
-    static String wifiAddress() {
-        try {
-            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!ni.isUp() || ni.isLoopback()) continue;
-                String name = ni.getName();
-                if (!name.startsWith("wlan") && !name.startsWith("ap") && !name.startsWith("swlan")) continue;
-                for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                    if (a instanceof Inet4Address && a.isSiteLocalAddress()) return a.getHostAddress();
-                }
-            }
-        } catch (Exception ignored) { /* no network */ }
-        return null;
     }
 }
