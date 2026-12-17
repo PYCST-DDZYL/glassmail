@@ -186,6 +186,12 @@ def main():
 
     nonce = secrets.token_hex(16)
     # The code goes through a receiver only the adb shell can reach (other apps on the glasses cannot).
+    # Rokid drops broadcasts to third-party apps that are not running, so start the app first.
+    run(adb + ['shell', 'am', 'start', '-n', f'{PKG}/.MainActivity'])
+    for _ in range(20):
+        if run(adb + ['shell', 'pidof', PKG], check=False).strip():
+            break
+        time.sleep(0.25)
     run(adb + ['shell', 'am', 'broadcast', '-f', '0x20', '-n', f'{PKG}/.SetupReceiver', '--es', 'setup_nonce', nonce])
     run(adb + ['shell', 'am', 'start', '-n', f'{PKG}/.MainActivity'])
     local = 18788

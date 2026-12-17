@@ -176,7 +176,10 @@ EOF
 }
 session() {
   NONCE="$(LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c 32)"
-  # 设置码走只有 USB 调试（adb）才能发的通道；眼镜上别的应用发不了
+  # 设置码走只有 USB 调试（adb）才能发的通道；眼镜上别的应用发不了。
+  # 乐奇不让广播发给没在运行的应用，所以先把 GlassMail 打开，再发设置码，再刷新画面。
+  adbq shell am start -n $PKG/.MainActivity >/dev/null
+  for _ in $(seq 1 20); do [ -n "$(adbq shell pidof $PKG | tr -d '\r')" ] && break; sleep 0.25; done
   adbq shell am broadcast -f 0x20 -n $PKG/.SetupReceiver --es setup_nonce "$NONCE" >/dev/null
   adbq shell am start -n $PKG/.MainActivity >/dev/null
   adbq forward tcp:$LOCAL_PORT tcp:8788 >/dev/null

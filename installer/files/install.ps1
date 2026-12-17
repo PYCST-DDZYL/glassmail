@@ -326,7 +326,10 @@ function Ask-AI($current) {
 
 function Start-SetupSession {
     $script:nonce = -join ((1..32) | ForEach-Object { "0123456789abcdef"[(Get-Random -Maximum 16)] })
-    # 设置码走只有 USB 调试（adb）才能发的通道；眼镜上别的应用发不了
+    # 设置码走只有 USB 调试（adb）才能发的通道；眼镜上别的应用发不了。
+    # 乐奇不让广播发给没在运行的应用，所以先把 GlassMail 打开，再发设置码，再刷新画面。
+    [void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity"))
+    for ($k = 0; $k -lt 20; $k++) { if ((Run-Adb @("-s", $serial, "shell", "pidof", $PKG)).Trim()) { break }; Start-Sleep -Milliseconds 250 }
     [void](Run-Adb @("-s", $serial, "shell", "am", "broadcast", "-f", "0x20", "-n", "$PKG/.SetupReceiver", "--es", "setup_nonce", $script:nonce))
     [void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity"))
     [void](Run-Adb @("-s", $serial, "forward", "tcp:$LOCAL_PORT", "tcp:8788"))
