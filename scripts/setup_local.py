@@ -185,7 +185,9 @@ def main():
         print(f'注意：AI 在这台电脑上（{s["ai_base"]}），只有插着 USB 线时能用。拔线使用请换成云端 AI。')
 
     nonce = secrets.token_hex(16)
-    run(adb + ['shell', 'am', 'start', '-n', f'{PKG}/.MainActivity', '--es', 'setup_nonce', nonce])
+    # The code goes through a receiver only the adb shell can reach (other apps on the glasses cannot).
+    run(adb + ['shell', 'am', 'broadcast', '-f', '0x20', '-n', f'{PKG}/.SetupReceiver', '--es', 'setup_nonce', nonce])
+    run(adb + ['shell', 'am', 'start', '-n', f'{PKG}/.MainActivity'])
     local = 18788
     run(adb + ['forward', f'tcp:{local}', f'tcp:{DEVICE_PORT}'])
     try:

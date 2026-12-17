@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.glassmail.local" android:versionCode="1" android:versionName="0.3.0">
+    package="org.glassmail.local" android:versionCode="2" android:versionName="0.4.1">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <application android:label="GlassMail" android:icon="@drawable/ic" android:allowBackup="false"
-      android:usesCleartextTraffic="true">
+      android:networkSecurityConfig="@xml/network_security_config">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
       <intent-filter>
@@ -16,6 +16,8 @@
       </intent-filter>
     </activity>
     <service android:name=".MailService" android:exported="false"/>
+    <!-- Setup code from the computer: only senders holding DUMP (the adb shell) get through. -->
+    <receiver android:name=".SetupReceiver" android:exported="true" android:permission="android.permission.DUMP"/>
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter>
     </receiver>

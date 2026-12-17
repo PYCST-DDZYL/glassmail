@@ -176,7 +176,9 @@ EOF
 }
 session() {
   NONCE="$(LC_ALL=C tr -dc 'a-f0-9' </dev/urandom | head -c 32)"
-  adbq shell am start -n $PKG/.MainActivity --es setup_nonce "$NONCE" >/dev/null
+  # 设置码走只有 USB 调试（adb）才能发的通道；眼镜上别的应用发不了
+  adbq shell am broadcast -f 0x20 -n $PKG/.SetupReceiver --es setup_nonce "$NONCE" >/dev/null
+  adbq shell am start -n $PKG/.MainActivity >/dev/null
   adbq forward tcp:$LOCAL_PORT tcp:8788 >/dev/null
   for _ in $(seq 1 30); do curl -s --noproxy '*' -m 2 "http://127.0.0.1:$LOCAL_PORT/api/health" >/dev/null && return 0; sleep 0.5; done
   return 1

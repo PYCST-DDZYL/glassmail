@@ -28,7 +28,7 @@ import java.util.concurrent.Executors;
  */
 final class Server {
     static final int PORT = 8788;
-    static final String VERSION = "0.4.0-local";
+    static final String VERSION = "0.4.1-local";
     private static final String TAG = "GlassMail";
     private static final long DRAFT_TTL = 15 * 60 * 1000L;
     private static final int SENDS_PER_HOUR = 30;

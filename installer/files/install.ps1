@@ -326,7 +326,9 @@ function Ask-AI($current) {
 
 function Start-SetupSession {
     $script:nonce = -join ((1..32) | ForEach-Object { "0123456789abcdef"[(Get-Random -Maximum 16)] })
-    [void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity", "--es", "setup_nonce", $script:nonce))
+    # 设置码走只有 USB 调试（adb）才能发的通道；眼镜上别的应用发不了
+    [void](Run-Adb @("-s", $serial, "shell", "am", "broadcast", "-f", "0x20", "-n", "$PKG/.SetupReceiver", "--es", "setup_nonce", $script:nonce))
+    [void](Run-Adb @("-s", $serial, "shell", "am", "start", "-n", "$PKG/.MainActivity"))
     [void](Run-Adb @("-s", $serial, "forward", "tcp:$LOCAL_PORT", "tcp:8788"))
     for ($k = 0; $k -lt 30; $k++) {
         try { Invoke-WebRequest -Uri "http://127.0.0.1:$LOCAL_PORT/api/health" -UseBasicParsing -TimeoutSec 2 | Out-Null; return $true }
